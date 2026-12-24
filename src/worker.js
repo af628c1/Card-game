@@ -1,0 +1,185 @@
+// Cloudflare Worker: serves /public and hands each room to its own Durable
+// Object, which holds that room's game and everyone's live connections.
+
+import { DurableObject } from 'cloudflare:workers';
+import { act, claim, createGame, GameError, join, viewFor } from './game.js';
+
+const CODE_LETTERS = 'BCDFGHJKLMNPQRSTVWXZ'; // no vowels, so no accidental words
+const KEEP_DAYS = 30;
+const DAY = 24 * 60 * 60 * 1000;
+const PING_LIMIT = 100_000; // ms without a ping before a player shows as away
+
+function random() {
+  return crypto.getRandomValues(new Uint32Array(1))[0] / 2 ** 32;
+}
+
+function newCode() {
+  return Array.from({ length: 4 }, () => CODE_LETTERS[Math.floor(random() * CODE_LETTERS.length)]).join('');
+}
+
+export default {
+  async fetch(request, env) {
+    const { pathname } = new URL(request.url);
+
+    if (pathname === '/api/rooms' && request.method === 'POST') {
+      for (let tries = 0; tries < 10; tries++) {
+        const code = newCode();
+        if (await env.ROOMS.get(env.ROOMS.idFromName(code)).create(code)) return Response.json({ code });
+      }
+      return Response.json({ error: 'Couldn’t make a room. Try again.' }, { status: 503 });
+    }
+
+    const room = pathname.match(/^\/api\/rooms\/([A-Z]{4})\/ws$/);
+    if (room) {
+      if (request.headers.get('Upgrade') !== 'websocket') return new Response('Expected a WebSocket', { status: 426 });
+      return env.ROOMS.get(env.ROOMS.idFromName(room[1])).fetch(request);
+    }
+
+    return new Response('Not found', { status: 404 });
+  },
+};
+
+export class Room extends DurableObject {
+  constructor(ctx, env) {
+    super(ctx, env);
+    ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair('ping', 'pong'));
+    ctx.blockConcurrencyWhile(async () => {
+      this.game = (await ctx.storage.get('game')) ?? null;
+      this.alarmSet = (await ctx.storage.getAlarm()) ?? 0;
+    });
+  }
+
+  async create(code) {
+    if (this.game) return false;
+    this.game = createGame(code);
+    await this.save();
+    return true;
+  }
+
+  async save() {
+    await this.ctx.storage.put('game', this.game);
+    const expiry = Date.now() + KEEP_DAYS * DAY;
+    if (expiry - this.alarmSet > DAY) {
+      this.alarmSet = expiry;
+      await this.ctx.storage.setAlarm(expiry);
+    }
+  }
+
+  /** Nobody has played for a month: forget the room. */
+  async alarm() {
+    for (const ws of this.ctx.getWebSockets()) ws.close(1000, 'Room expired');
+    await this.ctx.storage.deleteAll();
+    this.game = null;
+    this.alarmSet = 0;
+  }
+
+  async fetch() {
+    const { 0: client, 1: server } = new WebSocketPair();
+    this.ctx.acceptWebSocket(server);
+    server.serializeAttachment({ playerId: null, since: Date.now() });
+    return new Response(null, { status: 101, webSocket: client });
+  }
+
+  /** Open sockets that belong to a player, paired with that player's id. */
+  sockets(except) {
+    const list = [];
+    for (const ws of this.ctx.getWebSockets()) {
+      if (ws === except || ws.readyState !== WebSocket.OPEN) continue;
+      const { playerId, since } = ws.deserializeAttachment() ?? {};
+      if (playerId) list.push({ ws, playerId, since });
+    }
+    return list;
+  }
+
+  connected(except) {
+    const cutoff = Date.now() - PING_LIMIT;
+    return new Set(
+      this.sockets(except)
+        .filter(({ ws, since }) => (this.ctx.getWebSocketAutoResponseTimestamp(ws)?.getTime() ?? since) > cutoff)
+        .map(({ playerId }) => playerId),
+    );
+  }
+
+  broadcast(except) {
+    const connected = this.connected(except);
+    for (const { ws, playerId } of this.sockets(except)) {
+      const seated = this.game?.players.some((p) => p.id === playerId && !p.gone);
+      if (seated) send(ws, { type: 'state', view: viewFor(this.game, playerId, connected) });
+      else {
+        ws.serializeAttachment({ playerId: null, since: Date.now() });
+        send(ws, { type: 'removed' });
+      }
+    }
+  }
+
+  async webSocketMessage(ws, data) {
+    if (typeof data !== 'string' || data.length > 4000) return;
+    let message;
+    try {
+      message = JSON.parse(data);
+    } catch {
+      return;
+    }
+    if (!this.game) return send(ws, { type: 'noRoom' });
+
+    try {
+      if (message.type === 'hello') return await this.hello(ws, message);
+      const { playerId } = ws.deserializeAttachment() ?? {};
+      if (!playerId) return send(ws, { type: 'error', message: 'Join the room first.' });
+      if (message.type === 'act') {
+        act(this.game, playerId, message.action, { connected: this.connected(), random });
+        await this.save();
+        this.broadcast();
+      }
+    } catch (error) {
+      if (!(error instanceof GameError)) throw error;
+      send(ws, { type: 'error', message: error.message });
+    }
+  }
+
+  /**
+   * First message on every connection. The token is a secret the browser made up
+   * and keeps, so refreshing or reconnecting puts a player back in their seat.
+   */
+  async hello(ws, { token, name, seat }) {
+    if (typeof token !== 'string' || token.length < 16) return;
+    const { game } = this;
+    let player = game.players.find((p) => p.token === token && !p.gone);
+    if (!player && seat) player = claim(game, seat, token, this.connected());
+    if (!player && game.phase !== 'lobby') {
+      const connected = this.connected();
+      const seats = game.players.filter((p) => !p.gone && !connected.has(p.id));
+      return send(ws, { type: 'started', seats: seats.map(({ id, name }) => ({ id, name })) });
+    }
+    if (!player) {
+      if (!name) return send(ws, { type: 'needName', players: game.players.map((p) => p.name) });
+      const id = crypto.randomUUID().slice(0, 8);
+      join(game, { id, token, name });
+      player = game.players.at(-1);
+    }
+    ws.serializeAttachment({ playerId: player.id, since: Date.now() });
+    await this.save();
+    this.broadcast();
+  }
+
+  async webSocketClose(ws, code) {
+    try {
+      ws.close(code === 1005 || code === 1006 ? 1000 : code);
+    } catch {
+      // Already closed.
+    }
+    if (this.game) this.broadcast(ws);
+  }
+
+  async webSocketError(ws) {
+    if (this.game) this.broadcast(ws);
+  }
+}
+
+function send(ws, message) {
+  try {
+    ws.send(JSON.stringify(message));
+  } catch {
+    // The socket closed underneath us; its player will reconnect.
+  }
+}
