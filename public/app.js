@@ -1,6 +1,9 @@
 // Browser side: the connection to the room, what the player taps or drags, and redrawing.
 
 import { Hand } from './hand.js';
+import {
+  afterDraw, beforeDraw, finishMotion, holdDiscard, motionOn, playLast, releasedAt, returnHeld,
+} from './motion.js';
 import { applySettings, changeSetting, hasPickedTheme, settings } from './settings.js';
 import { store } from './store.js';
 import {
@@ -31,6 +34,9 @@ const ui = {
   sheet: null,
   error: '',
   busy: false,
+  seen: null, // number of the last game event already shown
+  shown: null, // which phase of the game is on the page
+  ending: false, // the round's last discard is still landing
   seats: [],
   players: [],
 };
@@ -103,10 +109,11 @@ window.addEventListener('online', wake);
 
 function send(action) {
   if (!online()) return toast('Reconnecting. Try again in a moment.');
-  if (ui.busy) return;
+  if (ui.busy) return false;
   ui.busy = true;
   setTimeout(() => (ui.busy = false), 1500);
   net.ws.send(JSON.stringify({ type: 'act', action }));
+  return true;
 }
 
 function receive(message) {
@@ -132,6 +139,7 @@ function receive(message) {
       goHome(ui.leaving ? '' : 'You’re no longer in that room.');
       break;
     case 'error':
+      returnHeld();
       if (ui.screen === 'room') toast(message.message);
       else {
         // Refused while joining, e.g. the name is taken.
@@ -160,11 +168,9 @@ function enterRoom(view) {
     const saved = JSON.parse(store.get('hand') ?? 'null');
     ui.hand = new Hand(saved?.key === key ? saved : undefined);
   }
-  const drew = view.drawn && view.drawn !== before?.drawn;
   ui.hand.sync(key, view.hand);
   saveHand();
   ui.selected = new Set([...ui.selected].filter((c) => view.hand.includes(c)));
-  if (drew) ui.animate = view.drawn;
 
   const myTurn = view.turn === view.you;
   document.title = myTurn ? 'Your turn! · Wild Court' : 'Wild Court';
@@ -183,7 +189,8 @@ function saveHand() {
 
 function goHome(error = '') {
   disconnect();
-  Object.assign(ui, { screen: 'home', view: null, sheet: null, error, leaving: false, busy: false });
+  finishMotion();
+  Object.assign(ui, { screen: 'home', view: null, seen: null, ending: false, sheet: null, error, leaving: false, busy: false });
   ui.selected.clear();
   if (store.get('last') === ui.code) store.set('last', null);
   document.title = 'Wild Court';
@@ -191,6 +198,19 @@ function goHome(error = '') {
 }
 
 /* ---------- Drawing the page ---------- */
+
+/** What has happened since the last redraw, for animating. */
+function newEvents() {
+  const { view } = ui;
+  const latest = view.log.at(-1)?.n ?? 0;
+  const seen = ui.seen;
+  ui.seen = latest;
+  if (seen === null || !motionOn()) return [];
+  const events = view.log.filter((e) => e.n > seen);
+  const dealt = events.findLastIndex((e) => e.what === 'dealt');
+  if (dealt >= 0) return events.slice(dealt);
+  return events.length > 6 ? [] : events; // Back after a while away: just show the table.
+}
 
 let pointerDown = false;
 let renderWaiting = false;
@@ -214,6 +234,19 @@ function render() {
     return;
   }
   renderWaiting = false;
+  if (ui.ending) return;
+  const inGame = ui.screen === 'room' && ui.view.phase !== 'lobby';
+  const events = ui.screen === 'room' ? newEvents() : [];
+  if (inGame && ui.view.phase !== 'playing' && ui.shown === 'playing' && events.some((e) => e.what === 'discarded')) {
+    // Let the last discard land before the results take over.
+    ui.ending = true;
+    playLast(ui.view, events, () => {
+      ui.ending = false;
+      render();
+    });
+    return;
+  }
+  const was = beforeDraw();
   const focused = app.contains(document.activeElement) ? selectorFor(document.activeElement) : null;
   const typed = Object.fromEntries([...app.querySelectorAll('input[name]')].map((i) => [i.name, i.value]));
   const name = typed.name ?? store.get('name') ?? '';
@@ -242,10 +275,9 @@ function render() {
     ui.shownTurn = ui.view.turn;
   }
   if (focused) app.querySelector(focused)?.focus({ preventScroll: true });
-  if (ui.animate) {
-    app.querySelector(`[data-card="${ui.animate}"]`)?.classList.add('arrive');
-    ui.animate = null;
-  }
+  ui.shown = ui.screen === 'room' ? ui.view.phase : null;
+  if (ui.shown === 'playing') afterDraw(ui.view, events, was);
+  else finishMotion();
   renderSheet();
 }
 
@@ -287,7 +319,7 @@ function toast(text) {
 function discard(card, goOut = false) {
   const plan = ui.hand.planFor(card, ui.view.round, ui.view.options.helper);
   const laying = goOut || ui.view.outBy;
-  send({ type: 'discard', card, goOut, melds: laying ? plan.melds : [] });
+  return send({ type: 'discard', card, goOut, melds: laying ? plan.melds : [] });
 }
 
 async function share() {
@@ -373,6 +405,7 @@ document.addEventListener('touchend', (event) => {
 });
 
 document.addEventListener('click', (event) => {
+  if (ui.ending) return;
   const card = event.target.closest('[data-card]');
   if (card) {
     if (!drag.suppressClick) pick(card.dataset.card);
@@ -386,7 +419,9 @@ document.addEventListener('click', (event) => {
 });
 
 document.addEventListener('change', (event) => {
-  if (event.target.dataset.change === 'helper') send({ type: 'setHelper', on: event.target.checked });
+  const { change } = event.target.dataset;
+  if (change === 'helper') send({ type: 'setHelper', on: event.target.checked });
+  if (change === 'animations') changeSetting('animations', event.target.checked);
 });
 
 document.addEventListener('input', (event) => {
@@ -504,6 +539,7 @@ function showDropTarget(target) {
 function endDrag(event) {
   if (!drag.start || event.pointerId !== drag.start.id) return;
   const { cards, target } = drag;
+  if (cards) releasedAt([...drag.ghost.children].map((el, i) => [cards[i], el.getBoundingClientRect()]));
   drag.ghost?.remove();
   Object.assign(drag, { cards: null, start: null, ghost: null, target: null });
   pointerDown = false;
@@ -524,7 +560,7 @@ function drop(cards, target) {
     ui.selected = new Set(cards);
     const plan = ui.hand.planFor(cards[0], view.round, view.options.helper);
     // If this discard would go out, leave the card picked so the player can choose.
-    if (view.outBy || plan.points > 0) discard(cards[0]);
+    if ((view.outBy || plan.points > 0) && discard(cards[0])) holdDiscard(cards[0]);
     return;
   }
   if (target.group === 'new') ui.hand.makeGroup(cards);

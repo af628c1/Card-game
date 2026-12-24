@@ -122,6 +122,8 @@ export class Room extends DurableObject {
    */
   wakeBot() {
     if (this.botTimer || !botToPlay(this.game)) return;
+    const pause = Number(this.env.BOT_PAUSE ?? BOT_PAUSE);
+    const justDealt = this.game.log.at(-1)?.what === 'dealt'; // wait for the dealing animation
     this.botTimer = setTimeout(async () => {
       this.botTimer = null;
       const id = botToPlay(this.game);
@@ -130,7 +132,7 @@ export class Room extends DurableObject {
       act(this.game, id, chooseMove(viewFor(this.game, id, connected)), { connected, random });
       await this.save();
       this.broadcast();
-    }, Number(this.env.BOT_PAUSE ?? BOT_PAUSE));
+    }, justDealt ? pause * 3 : pause);
   }
 
   async webSocketMessage(ws, data) {

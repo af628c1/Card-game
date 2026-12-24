@@ -6,7 +6,11 @@ import { store } from './store.js';
 /** Color schemes, defined in style.css. */
 export const THEMES = { sky: 'Sky', meadow: 'Meadow', lilac: 'Lilac' };
 
-const DEFAULTS = { theme: 'lilac' };
+const DEFAULTS = {
+  theme: 'lilac',
+  // Off to begin with for anyone who has asked their device for less motion.
+  animations: !globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches,
+};
 
 function load() {
   try {

@@ -241,11 +241,10 @@ button:disabled { cursor: default; }
 .fan-row .card + .card { margin-left: calc(var(--card) * -.48); }
 .loose { display: flex; flex-wrap: wrap; justify-content: center; gap: .4rem 0; min-height: 3rem; border-radius: 12px; padding: .5rem .5rem .1rem 1rem; }
 .loose .card { margin-left: calc(var(--card) * -.1); }
-.hand .card { touch-action: none; transition: translate .12s; }
+.hand .card { touch-action: none; }
 .hand .card.on { translate: 0 -.55rem; box-shadow: 0 0 0 3px var(--mark), 0 6px 12px #0004; z-index: 1; }
 .hand .card.fresh::after { content: ''; position: absolute; right: .7em; top: .7em; width: 1.6em; height: 1.6em; border-radius: 50%; background: var(--mark); }
-.hand .card.arrive { animation: arrive .35s cubic-bezier(.2, .9, .3, 1.2); }
-@keyframes arrive { from { translate: 0 -5rem; opacity: 0; } }
+.card.landing { opacity: 0; }
 .hand .lifted { opacity: .3; }
 .hand .drop { background: color-mix(in srgb, var(--mark) 14%, transparent); }
 .drop-before { box-shadow: -4px 0 0 var(--mark) !important; }
@@ -258,6 +257,16 @@ button:disabled { cursor: default; }
 .hint.strong { color: var(--good); font-weight: 700; font-size: 1.125rem; }
 .ghost { position: fixed; left: 0; top: 0; z-index: 20; display: flex; pointer-events: none; }
 .ghost .card { margin-top: -5em; margin-left: calc(var(--w) * -.5); box-shadow: 0 10px 24px #0005; }
+
+/* Cards on the move (motion.js) */
+#flights { position: fixed; inset: 0; z-index: 15; overflow: hidden; pointer-events: none; }
+.flyer { position: absolute; left: 0; top: 0; transform-origin: 0 0; will-change: transform; }
+.flyer .card { --w: var(--fw); }
+.flip { position: relative; transform-style: preserve-3d; }
+.flip .card { backface-visibility: hidden; -webkit-backface-visibility: hidden; }
+.flip .under { position: absolute; inset: 0; transform: rotateY(180deg); }
+.pack .card { position: absolute; left: 0; top: 0; }
+.shuffling .status, .shuffling .piles > .pile { opacity: 0; }
 
 /* Results and score pad */
 .results { position: relative; max-width: 44rem; margin: 0 auto; padding: 3.75rem 1rem 2rem; display: grid; gap: 1.75rem; }
