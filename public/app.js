@@ -1,6 +1,8 @@
 // Browser side: the connection to the room, what the player taps or drags, and redrawing.
 
 import { Hand } from './hand.js';
+import { applySettings, changeSetting, hasPickedTheme, settings } from './settings.js';
+import { store } from './store.js';
 import {
   homeView, inviteView, lobbyView, resultsView, sheetView, startedView, tableView, wayOut,
 } from './views.js';
@@ -8,18 +10,6 @@ import {
 const app = document.getElementById('app');
 const dialog = document.getElementById('sheet');
 const toastBox = document.getElementById('toast');
-
-const store = {
-  get(key) {
-    try { return localStorage.getItem(`wild-court:${key}`); } catch { return null; }
-  },
-  set(key, value) {
-    try {
-      if (value === null) localStorage.removeItem(`wild-court:${key}`);
-      else localStorage.setItem(`wild-court:${key}`, value);
-    } catch { /* Private browsing: carry on without saving. */ }
-  },
-};
 
 /** A secret that identifies this browser, so a refresh gets the same seat back. */
 function deviceToken() {
@@ -205,6 +195,18 @@ function goHome(error = '') {
 let pointerDown = false;
 let renderWaiting = false;
 
+/** Finds the same button again after a redraw, so keyboard users keep their place. */
+function selectorFor(el) {
+  return ['card', 'do', 'name', 'value', 'type', 'by', 'from', 'group', 'sheet', 'id']
+    .filter((key) => el.dataset[key])
+    .map((key) => `[data-${key}="${CSS.escape(el.dataset[key])}"]`)
+    .join('');
+}
+
+// Offer the color schemes up front until this browser has picked one. Decided once
+// per visit, so the picker doesn't vanish at the first tap.
+const pickTheme = !hasPickedTheme;
+
 function render() {
   // Redrawing mid-tap would pull the card out from under the player's finger.
   if (pointerDown) {
@@ -212,16 +214,15 @@ function render() {
     return;
   }
   renderWaiting = false;
-  const focus = document.activeElement;
-  const focusKey = focus?.dataset?.card ? `[data-card="${focus.dataset.card}"]` : null;
+  const focused = app.contains(document.activeElement) ? selectorFor(document.activeElement) : null;
   const typed = Object.fromEntries([...app.querySelectorAll('input[name]')].map((i) => [i.name, i.value]));
   const name = typed.name ?? store.get('name') ?? '';
 
   let html;
   if (ui.screen === 'home') {
-    html = homeView({ name, error: ui.error, code: typed.code ?? '', lastRoom: store.get('last'), busy: ui.busy });
+    html = homeView({ name, error: ui.error, code: typed.code ?? '', lastRoom: store.get('last'), busy: ui.busy, pickTheme });
   } else if (ui.screen === 'connecting') html = '<main class="home"><p class="lede">Finding the room…</p></main>';
-  else if (ui.screen === 'invite') html = inviteView({ code: ui.code, name, error: ui.error, players: ui.players });
+  else if (ui.screen === 'invite') html = inviteView({ code: ui.code, name, error: ui.error, players: ui.players, pickTheme });
   else if (ui.screen === 'started') html = startedView({ code: ui.code, seats: ui.seats });
   else if (ui.view.phase === 'lobby') html = lobbyView(ui.view);
   else if (ui.view.phase === 'playing') html = tableView(ui.view, ui.hand, ui);
@@ -240,7 +241,7 @@ function render() {
     }
     ui.shownTurn = ui.view.turn;
   }
-  if (focusKey) app.querySelector(focusKey)?.focus({ preventScroll: true });
+  if (focused) app.querySelector(focused)?.focus({ preventScroll: true });
   if (ui.animate) {
     app.querySelector(`[data-card="${ui.animate}"]`)?.classList.add('arrive');
     ui.animate = null;
@@ -257,10 +258,12 @@ function renderSheet() {
   }
   const scroll = dialog.querySelector('.sheet-body')?.scrollTop ?? 0;
   const same = dialog.dataset.name === ui.sheet.name;
+  const focused = same && dialog.contains(document.activeElement) ? selectorFor(document.activeElement) : null;
   dialog.dataset.name = ui.sheet.name;
   dialog.innerHTML = html;
   if (!dialog.open) dialog.showModal();
   if (same) dialog.querySelector('.sheet-body').scrollTop = scroll;
+  if (focused) dialog.querySelector(focused)?.focus({ preventScroll: true });
 }
 dialog.addEventListener('close', () => {
   if (!dialog.open) ui.sheet = null;
@@ -308,6 +311,7 @@ async function share() {
 const handlers = {
   sheet: ({ sheet, id }) => (ui.sheet = { name: sheet, id }),
   close: () => (ui.sheet = null),
+  setting: ({ name, value }) => changeSetting(name, value),
   confirm: ({ type }) => (ui.sheet.confirm = type),
   share,
   home: () => goHome(),
@@ -400,6 +404,8 @@ document.addEventListener('submit', async (event) => {
   };
   if (!name) return fail('Enter your name first.', 'name');
   store.set('name', name);
+  // Going ahead with the colors on screen counts as picking them.
+  if (pickTheme) changeSetting('theme', settings.theme);
   ui.error = '';
 
   if (form.dataset.form === 'name') {
@@ -528,6 +534,8 @@ function drop(cards, target) {
 }
 
 /* ---------- Start ---------- */
+
+applySettings();
 
 const invited = new URLSearchParams(location.search).get('room')?.toUpperCase();
 if (/^[A-Z]{4}$/.test(invited ?? '')) {

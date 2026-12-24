@@ -4,6 +4,7 @@ import {
   FIRST_ROUND, LAST_ROUND, MAX_PLAYERS, bestDiscard, cardName, isBook, isMeld, isRun, isWild, parse,
   rankLabel, rankPlural,
 } from './rules.js';
+import { settings, THEMES } from './settings.js';
 
 export const esc = (text) =>
   String(text).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
@@ -29,19 +30,32 @@ function chip(id) {
   return joker ? 'a Joker' : `<span class="tag s-${suit}" aria-label="${cardName(id)}">${rankLabel(rank)}${icon(suit)}</span>`;
 }
 
+/* ---------- Settings ---------- */
+
+const gear = (place = '') =>
+  `<button class="btn small gear ${place}" data-do="sheet" data-sheet="settings" aria-label="Settings">${icon('gear')}</button>`;
+
+const themePicker = (label) => `
+  <fieldset class="themes"><legend>${label}</legend><div>${Object.entries(THEMES).map(([id, name]) => `
+    <button type="button" class="theme" data-do="setting" data-name="theme" data-value="${id}" aria-pressed="${settings.theme === id}">
+      <span class="swatch" data-theme="${id}"></span>${name}</button>`).join('')}</div>
+  </fieldset>`;
+
 /* ---------- Home and lobby ---------- */
 
 const nameField = (name) => `
   <label class="field"><span>Your name</span>
     <input name="name" value="${esc(name)}" maxlength="14" autocomplete="given-name" autocapitalize="words" required></label>`;
 
-export function homeView({ name, error, code = '', lastRoom, busy }) {
+export function homeView({ name, error, code = '', lastRoom, busy, pickTheme }) {
   const fan = ['T13a', 'H12a', 'X1', 'C11a', 'D10a'].map((c) => still(c, 0)).join('');
   return `
   <main class="home">
+    ${gear('corner')}
     <div class="fan" aria-hidden="true">${fan}</div>
     <h1>Wild Court</h1>
     <p class="lede">Five suits, eleven rounds, and a new wild card every time.</p>
+    ${pickTheme ? themePicker('Pick your colors') : ''}
     <form data-form="enter" class="panel" novalidate>
       ${nameField(name)}
       ${error ? `<p class="error" role="alert">${esc(error)}</p>` : ''}
@@ -59,13 +73,15 @@ export function homeView({ name, error, code = '', lastRoom, busy }) {
   </main>`;
 }
 
-export function inviteView({ code, name, error, players }) {
+export function inviteView({ code, name, error, players, pickTheme }) {
   const here = players.length ? `${esc(listNames(players))} ${players.length === 1 ? 'is' : 'are'} here.` : 'Nobody else is here yet.';
   return `
   <main class="home">
+    ${gear('corner')}
     ${codeCards(code)}
     <h1>You’re invited</h1>
     <p class="lede">${here}</p>
+    ${pickTheme ? themePicker('Pick your colors') : ''}
     <form data-form="name" class="panel" novalidate>
       ${nameField(name)}
       ${error ? `<p class="error" role="alert">${esc(error)}</p>` : ''}
@@ -78,6 +94,7 @@ export function inviteView({ code, name, error, players }) {
 export function startedView({ code, seats }) {
   return `
   <main class="home">
+    ${gear('corner')}
     ${codeCards(code)}
     <h1>Already dealt</h1>
     <p class="lede">${seats.length
@@ -107,6 +124,7 @@ export function lobbyView(view) {
   const enough = view.players.length >= 2;
   return `
   <main class="home lobby">
+    ${gear('corner')}
     ${codeCards(view.code)}
     <p class="lede">Share this code, or send the link.</p>
     <button class="btn" data-do="share">Share invite link</button>
@@ -169,7 +187,7 @@ function topBar(view) {
   <header class="bar">
     <h1><span>${roundTitle(view.round)}</span> ${rankPlural(view.round)} are wild</h1>
     <button class="btn small" data-do="sheet" data-sheet="scores">Scores</button>
-    <button class="btn small" data-do="sheet" data-sheet="menu" aria-label="Menu">Menu</button>
+    ${gear()}
   </header>`;
 }
 
@@ -351,6 +369,7 @@ export function resultsView(view) {
     : { type: 'nextRound', label: `Deal round ${view.round - FIRST_ROUND + 2}`, wait: `Waiting for ${hostName} to deal.` };
   return `
   <main class="results ${over ? 'over' : ''}">
+    ${gear('corner')}
     <header>
       ${over ? `<div class="crown" aria-hidden="true">${icon('X')}</div>` : ''}
       <h1>${title}</h1><p class="lede">${sub}</p>
@@ -360,7 +379,6 @@ export function resultsView(view) {
       <div><h3>${name(p.id)} <small>${p.id === view.outBy ? 'went out' : `+${p.laid.points}`}</small></h3>${setsRow(p.laid, view.round)}</div>`).join('')}
     </section>` : ''}
     <section class="pad-wrap">${scorePad(view)}</section>
-    <p class="links"><button class="link" data-do="sheet" data-sheet="menu">Menu</button></p>
   </main>`;
 }
 
@@ -395,18 +413,24 @@ const sheet = (title, body) => `
   <div class="sheet-head"><h2 id="sheet-title">${title}</h2><button class="btn small" data-do="close">Close</button></div>
   <div class="sheet-body">${body}</div>`;
 
-export function sheetView(open, view) {
-  if (open.name === 'rules') return sheet('How to play', rulesText);
-  if (!view) return null;
-  if (open.name === 'scores') return sheet('Scores', scorePad(view));
-  if (open.name === 'menu') {
-    return sheet(`Room ${view.code}`, `<div class="stack">
+function settingsSheet(open, view) {
+  const sure = confirming(open, 'leave');
+  return sheet('Settings', `
+    ${themePicker('Colors')}
+    <p class="saved">Saved on this device.</p>
+    ${view ? `<h3>Room ${view.code}</h3>
+    <div class="stack">
       <button class="btn" data-do="sheet" data-sheet="rules">How to play</button>
       <button class="btn" data-do="share">Share invite link</button>
-      <button class="btn danger" data-do="${confirming(open, 'leave') ? 'act' : 'confirm'}" data-type="leave">${
-        confirming(open, 'leave') ? 'Yes, leave for good' : 'Leave game'}</button>
-    </div>`);
-  }
+      <button class="btn danger" data-do="${sure ? 'act' : 'confirm'}" data-type="leave">${sure ? 'Yes, leave for good' : 'Leave game'}</button>
+    </div>` : ''}`);
+}
+
+export function sheetView(open, view) {
+  if (open.name === 'rules') return sheet('How to play', rulesText);
+  if (open.name === 'settings') return settingsSheet(open, view);
+  if (!view) return null;
+  if (open.name === 'scores') return sheet('Scores', scorePad(view));
   if (open.name === 'player') {
     const p = view.players.find((x) => x.id === open.id && !x.gone);
     if (!p) return null;
