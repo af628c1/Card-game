@@ -114,16 +114,17 @@ export function lobbyView(view) {
       <h2>At the table <small>${view.players.length} of ${MAX_PLAYERS}</small></h2>
       <ul class="seats">${view.players.map((p) => `
         <li class="${p.connected ? '' : 'away'}">
-          <span>${esc(p.name)}${p.id === view.you ? ' <small>you</small>' : ''}${p.id === view.host ? ' <small>host</small>' : ''}${p.connected ? '' : ' <small>away</small>'}</span>
+          <span>${esc(p.name)}${p.id === view.you ? ' <small>you</small>' : ''}${p.id === view.host ? ' <small>host</small>' : ''}${p.bot ? ' <small>computer</small>' : ''}${p.connected ? '' : ' <small>away</small>'}</span>
           ${host && p.id !== view.you ? `<button class="link" data-do="act" data-type="remove" data-id="${p.id}" aria-label="Remove ${esc(p.name)}">Remove</button>` : ''}
         </li>`).join('')}
       </ul>
+      ${host && view.players.length < MAX_PLAYERS ? '<button class="btn" data-do="act" data-type="addBot">Add a computer player</button>' : ''}
       <label class="switch">
         <input type="checkbox" data-change="helper" ${view.options.helper ? 'checked' : ''} ${host ? '' : 'disabled'}>
         <span><b>Hand helper</b> Finds your best sets and tells you when you can go out.</span>
       </label>
       ${host
-        ? `<button class="btn primary" data-do="act" data-type="start" ${enough ? '' : 'disabled'}>${enough ? 'Deal the first hand' : 'Waiting for one more player'}</button>`
+        ? `<button class="btn primary" data-do="act" data-type="start" ${enough ? '' : 'disabled'}>${enough ? 'Deal the first hand' : 'You need one more player'}</button>`
         : `<p class="wait">Waiting for ${esc(hostName)} to deal.</p>`}
     </section>
     <p class="links">
@@ -412,10 +413,10 @@ export function sheetView(open, view) {
     const host = view.host === view.you;
     const sure = confirming(open, 'remove');
     return sheet(esc(p.name), `
-      <p>${plural(p.total, 'point')} so far${view.dealer === p.id ? ', dealt this round' : ''}. ${p.connected ? '' : 'They’re away right now and can come back with the same link.'}</p>
+      <p>${p.bot ? 'Computer player. ' : ''}${plural(p.total, 'point')} so far${view.dealer === p.id ? ', dealt this round' : ''}. ${p.connected ? '' : 'They’re away right now and can come back with the same link.'}</p>
       ${p.laid ? setsRow(p.laid, view.round) : ''}
       ${host ? `<div class="stack">
-        ${view.turn === p.id ? `<button class="btn" data-do="act" data-type="autoPlay" data-id="${p.id}">Play this turn for ${esc(p.name)}</button>` : ''}
+        ${view.turn === p.id && !p.bot ? `<button class="btn" data-do="act" data-type="autoPlay" data-id="${p.id}">Play this turn for ${esc(p.name)}</button>` : ''}
         <button class="btn danger" data-do="${sure ? 'act' : 'confirm'}" data-type="remove" data-id="${p.id}">${
           sure ? `Yes, remove ${esc(p.name)} for good` : `Remove ${esc(p.name)} from the game`}</button>
       </div>` : ''}`);
