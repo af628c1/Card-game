@@ -3,12 +3,13 @@
 
 import { DurableObject } from 'cloudflare:workers';
 import { chooseMove } from './bot.js';
-import { act, botToPlay, claim, createGame, GameError, join, viewFor } from './game.js';
+import { act, botToPlay, claim, createGame, GameError, join, present, summaryFor, viewFor } from './game.js';
 
 const CODE_LETTERS = 'BCDFGHJKLMNPQRSTVWXZ'; // no vowels, so no accidental words
 const KEEP_DAYS = 30;
 const DAY = 24 * 60 * 60 * 1000;
 const BOT_PAUSE = 1100; // ms before each bot draw or discard, so people can follow along
+const MAX_LISTED = 12; // games one browser can ask about at once
 const PING_LIMIT = 100_000; // ms without a ping before a player shows as away
 
 function random() {
@@ -31,6 +32,8 @@ export default {
       return Response.json({ error: 'Couldn’t make a room. Try again.' }, { status: 503 });
     }
 
+    if (pathname === '/api/games' && request.method === 'POST') return listGames(request, env);
+
     const room = pathname.match(/^\/api\/rooms\/([A-Z]{4})\/ws$/);
     if (room) {
       if (request.headers.get('Upgrade') !== 'websocket') return new Response('Expected a WebSocket', { status: 426 });
@@ -40,6 +43,21 @@ export default {
     return new Response('Not found', { status: 404 });
   },
 };
+
+/**
+ * How the games someone has played in are getting on. The browser remembers which
+ * rooms those are; there is deliberately no list of every room.
+ */
+async function listGames(request, env) {
+  const { token, codes } = await request.json().catch(() => ({}));
+  if (typeof token !== 'string' || token.length < 16 || !Array.isArray(codes)) return new Response('Bad request', { status: 400 });
+  const wanted = [...new Set(codes)].filter((c) => typeof c === 'string' && /^[A-Z]{4}$/.test(c)).slice(0, MAX_LISTED);
+  const found = await Promise.allSettled(wanted.map((code) => env.ROOMS.get(env.ROOMS.idFromName(code)).summary(token)));
+  return Response.json({
+    games: found.flatMap((r) => r.value ?? []),
+    expired: wanted.filter((_, i) => found[i].status === 'fulfilled' && !found[i].value),
+  });
+}
 
 export class Room extends DurableObject {
   constructor(ctx, env) {
@@ -56,6 +74,11 @@ export class Room extends DurableObject {
     this.game = createGame(code);
     await this.save();
     return true;
+  }
+
+  /** Null if there's no such room. */
+  async summary(token) {
+    return this.game && summaryFor(this.game, token);
   }
 
   async save() {
@@ -105,7 +128,7 @@ export class Room extends DurableObject {
   broadcast(except) {
     const connected = this.connected(except);
     for (const { ws, playerId } of this.sockets(except)) {
-      const seated = this.game?.players.some((p) => p.id === playerId && !p.gone);
+      const seated = this.game?.players.some((p) => p.id === playerId && present(p));
       if (seated) send(ws, { type: 'state', view: viewFor(this.game, playerId, connected) });
       else {
         ws.serializeAttachment({ playerId: null, since: Date.now() });
@@ -167,12 +190,12 @@ export class Room extends DurableObject {
   async hello(ws, { token, name, seat }) {
     if (typeof token !== 'string' || token.length < 16) return;
     const { game } = this;
-    let player = game.players.find((p) => p.token === token && !p.gone);
-    if (!player && seat) player = claim(game, seat, token, this.connected());
+    let player = game.players.find((p) => p.token === token && present(p));
+    if (!player && seat) player = claim(game, seat, token, this.connected(), random);
     if (!player && game.phase !== 'lobby') {
       const connected = this.connected();
-      const seats = game.players.filter((p) => !p.gone && !p.bot && !connected.has(p.id));
-      return send(ws, { type: 'started', seats: seats.map(({ id, name }) => ({ id, name })) });
+      const seats = game.players.filter((p) => !p.bot && !connected.has(p.id));
+      return send(ws, { type: 'started', seats: seats.map((p) => ({ id: p.id, name: p.name, yours: p.token === token })) });
     }
     if (!player) {
       if (!name) return send(ws, { type: 'needName', players: game.players.map((p) => p.name) });

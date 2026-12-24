@@ -25,7 +25,9 @@ You get an address like `wild-court.<your-name>.workers.dev` to share.
 ## Good to know
 
 - Games are saved after every move, so you can close the page and come back days later. A room is deleted after 30 days without play.
-- If someone drops out, the host can play their turn or remove them (tap their name). Someone switching devices can open the link and take their seat back.
+- The home page lists the games you've played in on that browser, so you can get back into any of them. Refreshing or losing connection keeps your seat, and so does Main menu, behind the gear.
+- If someone drops out, the host can play their turn or remove them (tap their name). People who left or were removed can come back: with the same cards if that round is still going, otherwise at the next deal. A round they missed counts as that round's highest score.
+- On a new device, or if your browser forgot you, enter the room code and pick your name.
 - Everyone picks their own colors (Sky, Meadow or Lilac) on their first visit. The gear at the top right changes them later, and each browser remembers its own.
 - Cards shuffle, deal and move between hands and piles. Tap to skip a deal, or turn animations off with the gear.
 - Once you're done for the round, you see the hand of whoever is still playing. A button switches between watching and just waiting. Players who are still in never see anyone's cards.
@@ -41,6 +43,7 @@ You get an address like `wild-court.<your-name>.workers.dev` to share.
 | `src/worker.js` | Rooms, connections, saving. |
 | `public/app.js`, `views.js`, `hand.js`, `style.css` | What you see and touch. |
 | `public/motion.js` | Card animations. |
+| `public/rooms.js` | Which games a browser has played in. |
 | `public/settings.js` | Each player's own settings. Color schemes are at the top of `style.css`. |
 
 Run the tests with `npm test`.

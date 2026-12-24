@@ -5,9 +5,10 @@ import {
   afterDraw, beforeDraw, finishMotion, holdDiscard, motionOn, playLast, releasedAt, returnHeld,
 } from './motion.js';
 import { applySettings, changeSetting, hasPickedTheme, settings } from './settings.js';
+import { forgetRoom, knownRooms, rememberRoom } from './rooms.js';
 import { store } from './store.js';
 import {
-  homeView, inviteView, lobbyView, resultsView, sheetView, startedView, tableView, wayOut,
+  gamesList, homeView, inviteView, lobbyView, resultsView, sheetView, startedView, tableView, wayOut,
 } from './views.js';
 
 const app = document.getElementById('app');
@@ -33,22 +34,25 @@ const ui = {
   selected: new Set(),
   sheet: null,
   error: '',
+  notice: '',
   busy: false,
   seen: null, // number of the last game event already shown
   shown: null, // which phase of the game is on the page
   ending: false, // the round's last discard is still landing
   seats: [],
   players: [],
+  games: [], // for the list on the home page
+  allGames: false,
 };
 
 /* ---------- Connection ---------- */
 
 const net = { ws: null, retry: 0, timer: null, awaitingPong: null, name: null, seat: null };
 
-function connect(code, { name = null } = {}) {
+function connect(code, { name = null, seat = null } = {}) {
   ui.code = code;
   net.name = name;
-  net.seat = null;
+  net.seat = seat; // to take back a seat we left
   net.retry = 0;
   openSocket();
 }
@@ -100,7 +104,9 @@ function ping() {
 }
 setInterval(ping, 20000);
 function wake() {
-  if (document.visibilityState !== 'visible' || !ui.code || ui.screen === 'home') return;
+  if (document.visibilityState !== 'visible') return;
+  if (ui.screen === 'home') return loadGames();
+  if (!ui.code) return;
   if (online()) ping();
   else openSocket();
 }
@@ -133,10 +139,14 @@ function receive(message) {
       net.seat = null;
       break;
     case 'noRoom':
+      forgetRoom(ui.code);
       goHome(`There’s no room ${ui.code}. Check the code and try again.`);
       break;
     case 'removed':
-      goHome(ui.leaving ? '' : 'You’re no longer in that room.');
+      if (ui.view?.phase === 'lobby') {
+        forgetRoom(ui.code); // Nothing to come back to: the seat is only a name on a list.
+        goHome(ui.leaving ? '' : 'You’re no longer in that room.');
+      } else goHome('', ui.leaving ? '' : 'The host took you out of that game, but you can rejoin it here.');
       break;
     case 'error':
       returnHeld();
@@ -160,7 +170,7 @@ function enterRoom(view) {
   ui.error = '';
   net.name = null;
   net.seat = null;
-  store.set('last', view.code);
+  rememberRoom(view.code);
   if (new URLSearchParams(location.search).get('room') !== view.code) history.replaceState(null, '', `?room=${view.code}`);
 
   const key = `${view.code}/${view.game}/${view.round}`;
@@ -187,14 +197,31 @@ function saveHand() {
   store.set('hand', JSON.stringify(ui.hand));
 }
 
-function goHome(error = '') {
+function goHome(error = '', notice = '') {
   disconnect();
   finishMotion();
-  Object.assign(ui, { screen: 'home', view: null, seen: null, ending: false, sheet: null, error, leaving: false, busy: false });
+  Object.assign(ui, { screen: 'home', view: null, seen: null, ending: false, sheet: null, error, notice, leaving: false, busy: false });
   ui.selected.clear();
-  if (store.get('last') === ui.code) store.set('last', null);
   document.title = 'Wild Court';
   history.replaceState(null, '', location.pathname);
+  loadGames();
+}
+
+/** Look up how each of our games is getting on, then fill in the list. */
+async function loadGames() {
+  const rooms = knownRooms();
+  ui.games = rooms.map((room) => ({ ...room, ...ui.games.find((g) => g.code === room.code) }));
+  if (!rooms.length) return;
+  let answer = null;
+  try {
+    const response = await fetch('/api/games', { method: 'POST', body: JSON.stringify({ token, codes: rooms.map((r) => r.code) }) });
+    if (response.ok) answer = await response.json();
+  } catch { /* Offline: the list still works as links. */ }
+  answer?.expired.forEach(forgetRoom);
+  ui.games = knownRooms().map((room) => ({ ...room, info: answer?.games.find((g) => g.code === room.code), failed: !answer }));
+  // Only the list is redrawn, so nobody loses their place while typing their name.
+  const list = app.querySelector('.games');
+  if (ui.screen === 'home' && list) list.outerHTML = gamesList(ui.games, ui.allGames);
 }
 
 /* ---------- Drawing the page ---------- */
@@ -217,7 +244,7 @@ let renderWaiting = false;
 
 /** Finds the same button again after a redraw, so keyboard users keep their place. */
 function selectorFor(el) {
-  return ['card', 'do', 'name', 'value', 'type', 'by', 'from', 'group', 'sheet', 'id']
+  return ['card', 'do', 'name', 'value', 'type', 'by', 'from', 'group', 'sheet', 'id', 'code']
     .filter((key) => el.dataset[key])
     .map((key) => `[data-${key}="${CSS.escape(el.dataset[key])}"]`)
     .join('');
@@ -253,8 +280,8 @@ function render() {
 
   let html;
   if (ui.screen === 'home') {
-    html = homeView({ name, error: ui.error, code: typed.code ?? '', lastRoom: store.get('last'), busy: ui.busy, pickTheme });
-  } else if (ui.screen === 'connecting') html = '<main class="home"><p class="lede">Finding the room…</p></main>';
+    html = homeView({ name, error: ui.error, notice: ui.notice, code: typed.code ?? '', games: gamesList(ui.games, ui.allGames), busy: ui.busy, pickTheme });
+  } else if (ui.screen === 'connecting') html = '<main class="home"><p class="lede">Finding the room…</p><p class="links"><button class="link" data-do="home">Main menu</button></p></main>';
   else if (ui.screen === 'invite') html = inviteView({ code: ui.code, name, error: ui.error, players: ui.players, pickTheme });
   else if (ui.screen === 'started') html = startedView({ code: ui.code, seats: ui.seats });
   else if (ui.view.phase === 'lobby') html = lobbyView(ui.view);
@@ -294,7 +321,8 @@ function renderSheet() {
   dialog.dataset.name = ui.sheet.name;
   dialog.innerHTML = html;
   if (!dialog.open) dialog.showModal();
-  if (same) dialog.querySelector('.sheet-body').scrollTop = scroll;
+  // "Are you sure?" and what it means are at the bottom.
+  if (same) dialog.querySelector('.sheet-body').scrollTop = ui.sheet.confirm ? 1e6 : scroll;
   if (focused) dialog.querySelector(focused)?.focus({ preventScroll: true });
 }
 dialog.addEventListener('close', () => {
@@ -348,10 +376,12 @@ const handlers = {
   confirm: ({ type }) => (ui.sheet.confirm = type),
   share,
   home: () => goHome(),
-  rejoin() {
+  open({ code, seat }) {
+    ui.error = '';
     ui.screen = 'connecting';
-    connect(store.get('last'));
+    connect(code, { seat });
   },
+  allGames: () => (ui.allGames = true),
   retry: () => hello(),
   claim({ id }) {
     net.seat = id;
@@ -578,5 +608,5 @@ const invited = new URLSearchParams(location.search).get('room')?.toUpperCase();
 if (/^[A-Z]{4}$/.test(invited ?? '')) {
   ui.screen = 'connecting';
   connect(invited);
-}
+} else loadGames();
 render();

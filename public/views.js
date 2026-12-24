@@ -49,7 +49,7 @@ const nameField = (name) => `
   <label class="field"><span>Your name</span>
     <input name="name" value="${esc(name)}" maxlength="14" autocomplete="given-name" autocapitalize="words" required></label>`;
 
-export function homeView({ name, error, code = '', lastRoom, busy, pickTheme }) {
+export function homeView({ name, error, notice, code = '', games = '', busy, pickTheme }) {
   const fan = ['T13a', 'H12a', 'X1', 'C11a', 'D10a'].map((c) => cardHtml(c, 0)).join('');
   return `
   <main class="home">
@@ -57,6 +57,8 @@ export function homeView({ name, error, code = '', lastRoom, busy, pickTheme }) 
     <div class="fan" aria-hidden="true">${fan}</div>
     <h1>Wild Court</h1>
     <p class="lede">Five suits, eleven rounds, and a new wild card every time.</p>
+    ${notice ? `<p class="notice" role="alert">${esc(notice)}</p>` : ''}
+    ${games}
     ${pickTheme ? themePicker('Pick your colors') : ''}
     <form data-form="enter" class="panel" novalidate>
       ${nameField(name)}
@@ -69,10 +71,50 @@ export function homeView({ name, error, code = '', lastRoom, busy, pickTheme }) 
       </div>
     </form>
     <p class="links">
-      ${lastRoom ? `<button class="link" data-do="rejoin">Back to room ${esc(lastRoom)}</button>` : ''}
       <button class="link" data-do="sheet" data-sheet="rules">How to play</button>
     </p>
   </main>`;
+}
+
+const SHOWN = 3; // games listed before "Show more"
+const DAY = 24 * 60 * 60 * 1000;
+
+/** The games this browser has played in, with a way back into each. */
+export function gamesList(games, all) {
+  const over = ({ info }) => info?.phase === 'gameOver' && !info.stopped;
+  const live = ({ info }) => !info || (!over({ info }) && info.you && !info.left);
+  const rows = games
+    // Finished games stay for a day, for another round with the same people.
+    .filter((g) => !over(g) || (!g.info.left && g.info.you && Date.now() - g.at < DAY))
+    .sort((a, b) => live(b) - live(a));
+  const shown = all ? rows : rows.slice(0, SHOWN);
+  return `
+  <section class="games" ${rows.length ? '' : 'hidden'}>
+    <h2>Your games</h2>
+    <ul>${shown.map(gameRow).join('')}</ul>
+    ${shown.length < rows.length ? `<button type="button" class="link" data-do="allGames">Show ${rows.length - shown.length} more</button>` : ''}
+  </section>`;
+}
+
+function gameRow({ code, info, failed }) {
+  const { phase, others } = info ?? {};
+  const where = () => `${roundTitle(info.round)} · `;
+  let state;
+  if (!info) state = failed ? 'Can’t check on this one right now' : 'Checking…';
+  else if (phase === 'lobby') state = 'Not started yet';
+  else if (!info.you) state = 'Your seat was taken on another device';
+  else if (info.left) state = `${where()}Your seat is saved`;
+  else if (info.stopped) state = `${where()}Paused, not enough players`;
+  else if (phase === 'gameOver') state = 'Finished';
+  else if (phase === 'roundEnd') state = `${where()}Ready for the next deal`;
+  else state = info.myTurn ? `${where()}<b class="yours">Your turn</b>` : `${where()}${esc(info.turn)}’s turn`;
+  const going = info?.you && phase !== 'lobby' && (phase !== 'gameOver' || info.stopped);
+  return `
+  <li><button type="button" class="game" data-do="open" data-code="${code}" ${info?.left ? `data-seat="${info.you}"` : ''}>
+    <span class="who">${others?.length ? `With ${esc(listNames(others))}` : `Room ${code}`}</span>
+    <span class="how">${state}</span>
+    <span class="go">${going ? 'Rejoin' : 'Open'}</span>
+  </button></li>`;
 }
 
 export function inviteView({ code, name, error, players, pickTheme }) {
@@ -89,24 +131,29 @@ export function inviteView({ code, name, error, players, pickTheme }) {
       ${error ? `<p class="error" role="alert">${esc(error)}</p>` : ''}
       <button class="btn primary">Join the game</button>
     </form>
-    <p class="links"><button class="link" data-do="home">Go to a different room</button></p>
+    <p class="links"><button class="link" data-do="home">Main menu</button></p>
   </main>`;
 }
 
 export function startedView({ code, seats }) {
+  const mine = seats.find((s) => s.yours);
+  const rest = seats.filter((s) => s !== mine);
   return `
   <main class="home">
     ${gear('corner')}
     ${codeCards(code)}
-    <h1>Already dealt</h1>
-    <p class="lede">${seats.length
-      ? 'This game is under way. If one of these seats is yours, take it back.'
-      : 'This game is under way and every seat is taken. You can join when it finishes.'}</p>
+    <h1>${mine ? 'Welcome back' : 'Already dealt'}</h1>
+    <p class="lede">${mine
+      ? 'Your seat is saved.'
+      : seats.length
+        ? 'This game is under way. If one of these seats is yours, take it back.'
+        : 'This game is under way and every seat is taken. You can join when it finishes.'}</p>
     <div class="panel stack">
-      ${seats.map((s) => `<button class="btn" data-do="claim" data-id="${s.id}">I’m ${esc(s.name)}</button>`).join('')}
+      ${mine ? `<button class="btn primary" data-do="claim" data-id="${mine.id}">Rejoin as ${esc(mine.name)}</button>` : ''}
+      ${rest.map((s) => `<button class="btn" data-do="claim" data-id="${s.id}">I’m ${esc(s.name)}</button>`).join('')}
       <button class="btn ${seats.length ? 'quiet' : 'primary'}" data-do="retry">Check again</button>
     </div>
-    <p class="links"><button class="link" data-do="home">Go to a different room</button></p>
+    <p class="links"><button class="link" data-do="home">Main menu</button></p>
   </main>`;
 }
 
@@ -178,7 +225,7 @@ export function tableView(view, hand, ui) {
       </div>
       ${laidOut(view)}
     </section>
-    ${me.laid ? doneView(view, me) : handView(view, hand, ui)}
+    ${me.back ? waitingView : me.laid ? doneView(view, me) : handView(view, hand, ui)}
   </div>`;
 }
 
@@ -191,12 +238,14 @@ function topBar(view) {
   </header>`;
 }
 
+const here = (p) => !p.gone || p.back;
+
 /** Everyone else, starting with whoever plays after you. */
 function playersStrip(view) {
   const mine = view.players.findIndex((p) => p.id === view.you);
-  const others = [...view.players.slice(mine + 1), ...view.players.slice(0, mine)].filter((p) => !p.gone);
+  const others = [...view.players.slice(mine + 1), ...view.players.slice(0, mine)].filter(here);
   return `<ol class="players">${others.map((p) => {
-    const note = p.id === view.outBy ? 'Out!' : p.laid ? `+${p.laid.points}` : plural(p.cards, 'card');
+    const note = p.back ? 'Next round' : p.id === view.outBy ? 'Out!' : p.laid ? `+${p.laid.points}` : plural(p.cards, 'card');
     return `<li><button class="player ${p.id === view.turn ? 'turn' : ''} ${p.connected ? '' : 'away'}" data-do="sheet" data-sheet="player" data-id="${p.id}"
         ${p.id === view.turn ? 'aria-current="true"' : ''}>
       <b>${esc(p.name)}</b>
@@ -227,7 +276,7 @@ function status(view) {
       break;
     }
     if (recent.length && e.who !== recent[0].who && e.who !== null) break;
-    if (['took', 'drew', 'discarded', 'out', 'laid', 'left', 'reshuffled', 'auto'].includes(e.what)) recent.unshift(e);
+    if (['took', 'drew', 'discarded', 'out', 'laid', 'left', 'back', 'reshuffled', 'auto'].includes(e.what)) recent.unshift(e);
   }
   const words = {
     dealt: () => 'dealt',
@@ -237,6 +286,7 @@ function status(view) {
     out: () => 'went out',
     laid: (e) => `scored ${e.points}`,
     left: () => 'left the game',
+    back: () => 'came back',
   };
   const actor = recent.find((e) => e.who)?.who;
   const did = recent.filter((e) => words[e.what]).map((e) => words[e.what](e));
@@ -299,6 +349,8 @@ function handView(view, hand, ui) {
     ${actionBar(view, hand, ui)}
   </section>`;
 }
+
+const waitingView = '<section class="hand done"><p>Welcome back! You’ll get cards when the next round is dealt.</p></section>';
 
 /** After your last turn: watch whoever is playing, or just wait. */
 function doneView(view, me) {
@@ -387,27 +439,32 @@ export function resultsView(view) {
   const hostName = esc(view.players.find((p) => p.id === view.host)?.name ?? 'the host');
   const name = (id) => (id === view.you ? 'You' : esc(view.players.find((p) => p.id === id).name));
   const present = view.players.filter((p) => !p.gone);
-  const finished = present.every((p) => p.laid);
-  const title = over
+  const { stopped } = view;
+  const laid = stopped ? [] : present.filter((p) => p.laid);
+  const title = stopped ? 'Game paused' : over
     ? (view.winners.length > 1
       ? `${listNames(view.winners.map(name))} tie!`
       : `${name(view.winners[0])} ${view.winners[0] === view.you ? 'win' : 'wins'}!`)
     : `${name(view.outBy)} went out`;
-  const sub = over
+  const sub = stopped
+    ? 'There aren’t enough players left. It picks up right where it stopped when someone comes back.'
+    : over
     ? `Lowest score: ${Math.min(...present.map((p) => p.total))} points.`
     : `${roundTitle(view.round)} is done. ${rankPlural(view.round + 1)} are wild next.`;
-  const next = over
+  const next = stopped
+    ? { type: 'playAgain', label: 'Start a new game instead', wait: 'Waiting for someone to come back.' }
+    : over
     ? { type: 'playAgain', label: 'Play again', wait: `Waiting for ${hostName} to start another game.` }
     : { type: 'nextRound', label: `Deal round ${view.round - FIRST_ROUND + 2}`, wait: `Waiting for ${hostName} to deal.` };
   return `
-  <main class="results ${over ? 'over' : ''}">
+  <main class="results ${over ? 'over' : ''} ${stopped ? 'stopped' : ''}">
     ${gear('corner')}
     <header>
-      ${over ? `<div class="crown" aria-hidden="true">${icon('X')}</div>` : ''}
+      ${over && !stopped ? `<div class="crown" aria-hidden="true">${icon('X')}</div>` : ''}
       <h1>${title}</h1><p class="lede">${sub}</p>
-      ${host ? `<button class="btn primary" data-do="act" data-type="${next.type}">${next.label}</button>` : `<p class="wait">${next.wait}</p>`}
+      ${host ? `<button class="btn ${stopped ? '' : 'primary'}" data-do="act" data-type="${next.type}">${next.label}</button>` : `<p class="wait">${next.wait}</p>`}
     </header>
-    ${finished ? `<section class="reveal">${present.map((p) => `
+    ${laid.length ? `<section class="reveal">${laid.map((p) => `
       <div><h3>${name(p.id)} <small>${p.id === view.outBy ? 'went out' : `+${p.laid.points}`}</small></h3>${setsRow(p.laid, view.round)}</div>`).join('')}
     </section>` : ''}
     <section class="pad-wrap">${scorePad(view)}</section>
@@ -425,7 +482,7 @@ function scorePad(view) {
     rows.push(`<tr class="${i >= played ? 'todo' : ''}"><th scope="row">${rankPlural(r).replace('Jacks', 'J').replace('Queens', 'Q').replace('Kings', 'K').replace('s', '')}</th>${
       view.players.map((p) => {
         const cell = p.rounds[i];
-        return `<td class="${cell?.out ? 'out' : ''}">${cell ? cell.points : ''}${cell?.out ? '<span class="sr">, went out</span>' : ''}</td>`;
+        return `<td class="${cell?.out ? 'out' : ''} ${cell?.missed ? 'missed' : ''}">${cell ? cell.points : ''}${cell?.out ? '<span class="sr">, went out</span>' : ''}</td>`;
       }).join('')}</tr>`);
   }
   return `
@@ -436,7 +493,7 @@ function scorePad(view) {
     <tfoot><tr><th scope="row">Total</th>${view.players.map((p) =>
       `<td class="${!p.gone && p.total === low ? 'lead' : ''} ${p.gone ? 'gone' : ''}">${p.total}</td>`).join('')}</tr></tfoot>
   </table>
-  <p class="key">Lowest total wins. Circled scores went out.</p>`;
+  <p class="key">Lowest total wins. Circled scores went out.${view.players.some((p) => p.rounds.some((r) => r?.missed)) ? ' Slanted scores are missed rounds, which count as the highest score that round.' : ''}</p>`;
 }
 
 /* ---------- Pop-up sheets ---------- */
@@ -456,9 +513,12 @@ function settingsSheet(open, view) {
     <p class="saved">Saved on this device.</p>
     ${view ? `<h3>Room ${view.code}</h3>
     <div class="stack">
+      <button class="btn" data-do="home">Main menu</button>
+      <p class="saved">Going to the main menu keeps your seat. The game will be in your list.</p>
       <button class="btn" data-do="sheet" data-sheet="rules">How to play</button>
       <button class="btn" data-do="share">Share invite link</button>
-      <button class="btn danger" data-do="${sure ? 'act' : 'confirm'}" data-type="leave">${sure ? 'Yes, leave for good' : 'Leave game'}</button>
+      ${sure && view.phase !== 'lobby' ? '<p class="saved">The others will play on without you. You can still rejoin later, but any round you miss counts as that round’s highest score.</p>' : ''}
+      <button class="btn danger" data-do="${sure ? 'act' : 'confirm'}" data-type="leave">${sure ? 'Yes, leave' : 'Leave game'}</button>
     </div>` : ''}`);
 }
 
@@ -468,17 +528,18 @@ export function sheetView(open, view) {
   if (!view) return null;
   if (open.name === 'scores') return sheet('Scores', scorePad(view));
   if (open.name === 'player') {
-    const p = view.players.find((x) => x.id === open.id && !x.gone);
+    const p = view.players.find((x) => x.id === open.id && here(x));
     if (!p) return null;
     const host = view.host === view.you;
     const sure = confirming(open, 'remove');
     return sheet(esc(p.name), `
-      <p>${p.bot ? 'Computer player. ' : ''}${plural(p.total, 'point')} so far${view.dealer === p.id ? ', dealt this round' : ''}. ${p.connected ? '' : 'They’re away right now and can come back with the same link.'}</p>
+      <p>${p.bot ? 'Computer player. ' : ''}${plural(p.total, 'point')} so far${view.dealer === p.id ? ', dealt this round' : ''}. ${p.connected ? '' : 'They’re away right now, and their seat is saved.'}</p>
       ${p.laid ? setsRow(p.laid, view.round) : ''}
       ${host ? `<div class="stack">
         ${view.turn === p.id && !p.bot ? `<button class="btn" data-do="act" data-type="autoPlay" data-id="${p.id}">Play this turn for ${esc(p.name)}</button>` : ''}
+        ${sure && !p.bot ? '<p class="saved">Everyone else will play on. They can rejoin later, but any round they miss counts as that round’s highest score.</p>' : ''}
         <button class="btn danger" data-do="${sure ? 'act' : 'confirm'}" data-type="remove" data-id="${p.id}">${
-          sure ? `Yes, remove ${esc(p.name)} for good` : `Remove ${esc(p.name)} from the game`}</button>
+          sure ? `Yes, remove ${esc(p.name)}` : `Remove ${esc(p.name)} from the game`}</button>
       </div>` : ''}`);
   }
   return null;

@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { chooseMove } from '../src/bot.js';
-import { act, botToPlay, claim, createGame, hostOf, join, viewFor, winners } from '../src/game.js';
-import { bestDiscard, newDeck } from '../public/rules.js';
+import { act, botToPlay, claim, createGame, hostOf, join, present, summaryFor, viewFor, winners } from '../src/game.js';
+import { bestDiscard, FIRST_ROUND, LAST_ROUND, newDeck } from '../public/rules.js';
 
 function room(names, options = {}) {
   const state = createGame('TEST');
@@ -290,5 +290,168 @@ test('bots play whole games by the rules, from their own view only', () => {
       assert.equal(allCards(state).sort().join(), deck);
     }
     assert.equal(state.round, 13);
+  }
+});
+
+/* ---------- Leaving and coming back ---------- */
+
+const nobody = new Set();
+
+test('someone who left gets the same cards back while the round is still going', () => {
+  const { state, play } = room(['a', 'b', 'c']);
+  play('a', { type: 'start' });
+  const [first, second, third] = [0, 1, 2].map((i) => ['a', 'b', 'c'][(['a', 'b', 'c'].indexOf(state.turn) + i) % 3]);
+  const before = [...state.hands[first]];
+  play(first, { type: 'draw', from: 'deck' });
+  const { drawn } = state;
+  play(first, { type: 'leave' });
+  assert.equal(state.discard.at(-1), drawn, 'what they drew is discarded');
+  assert.throws(() => play(first, { type: 'leave' }), /not in this game/);
+  assert.deepEqual([state.turn, state.step], [second, 'draw']);
+  claim(state, first, 'new-phone', nobody);
+  assert.deepEqual(state.hands[first], before);
+  assert.deepEqual([state.turn, state.players.some((p) => p.gone)], [second, false]);
+  for (const id of [second, third]) {
+    play(id, { type: 'draw', from: 'deck' });
+    play(id, { type: 'discard', card: state.drawn });
+  }
+  assert.equal(state.turn, first, 'and their turn comes round again');
+});
+
+test('coming back after someone went out still gives a last turn', () => {
+  const { state, play } = rigged({ a: ['H4a', 'S9a', 'D11a'], b: ['H6a', 'H7a', 'H8b'] }, { deck: ['D12a', 'S4a', 'S5a'] });
+  state.players.push({ id: 'c', token: 't', name: 'c', total: 0, rounds: [], gone: false });
+  state.hands.c = ['D4a', 'D9a', 'T11a'];
+  play('a', { type: 'leave' });
+  play('b', { type: 'draw', from: 'deck' });
+  play('b', { type: 'discard', card: state.drawn, goOut: true, melds: [['H6a', 'H7a', 'H8b']] });
+  assert.deepEqual(state.lastTurns, ['c']);
+  claim(state, 'a', 't-a', nobody);
+  play('a', { type: 'autoPlay', playerId: 'c' });
+  assert.deepEqual([state.phase, state.turn], ['playing', 'a']);
+  play('a', { type: 'autoPlay', playerId: 'a' });
+  assert.equal(state.phase, 'roundEnd');
+});
+
+test('missing a round costs that round’s highest score, and you’re dealt in at the next', () => {
+  const { state, play, ctx } = room(['a', 'b', 'c']);
+  play('a', { type: 'start' });
+  play('b', { type: 'leave' });
+  const finishRound = () => {
+    for (let i = 0; i < 400 && state.phase === 'playing'; i++) play('a', { type: 'autoPlay', playerId: state.turn });
+  };
+  finishRound();
+  play('a', { type: 'nextRound' });
+  claim(state, 'b', 't-b', nobody);
+  assert.ok(state.players[1].gone && present(state.players[1]), 'waits for the next deal');
+  assert.deepEqual(viewFor(state, 'b', ctx.connected).hand, []);
+  assert.equal(viewFor(state, 'b', ctx.connected).watch, null);
+  assert.throws(() => play('b', { type: 'draw', from: 'deck' }), /not in this game/);
+  finishRound();
+  play('a', { type: 'nextRound' });
+  const [a, b, c] = state.players;
+  assert.equal(b.gone, false);
+  assert.equal(state.hands.b.length, state.round);
+  for (const i of [0, 1]) {
+    assert.equal(b.rounds[i].points, Math.max(a.rounds[i].points, c.rounds[i].points));
+    assert.equal(b.rounds[i].missed, true);
+  }
+  assert.equal(b.total, b.rounds[0].points + b.rounds[1].points);
+});
+
+test('a game that runs out of players picks up exactly where it stopped', () => {
+  const { state, play, ctx } = room(['a', 'b']);
+  play('a', { type: 'start' });
+  const { turn } = state;
+  play(turn, { type: 'draw', from: 'deck' });
+  const before = structuredClone(state);
+  play(turn, { type: 'leave' });
+  assert.equal(state.phase, 'gameOver');
+  assert.equal(viewFor(state, 'a', ctx.connected).stopped, true);
+  claim(state, turn, `t-${turn}`, nobody);
+  for (const key of ['phase', 'turn', 'step', 'drawn', 'hands', 'deck', 'discard']) assert.deepEqual(state[key], before[key], key);
+  assert.equal(state.stopped, null);
+
+  const solo = room(['me']);
+  solo.play('me', { type: 'addBot' });
+  solo.play('me', { type: 'start' });
+  solo.play('me', { type: 'leave' });
+  assert.equal(botToPlay(solo.state), null, 'bots wait');
+  claim(solo.state, 'me', 't-me', nobody);
+  assert.equal(solo.state.phase, 'playing');
+});
+
+test('a stopped game deals the round again if someone back has no cards for it', () => {
+  const { state, play } = room(['a', 'b', 'c']);
+  play('a', { type: 'start' });
+  play('c', { type: 'leave' });
+  for (let i = 0; i < 400 && state.phase === 'playing'; i++) play('a', { type: 'autoPlay', playerId: state.turn });
+  play('a', { type: 'nextRound' });
+  play('b', { type: 'leave' });
+  assert.ok(state.stopped);
+  claim(state, 'c', 't-c', nobody);
+  assert.deepEqual([state.phase, state.round, state.stopped], ['playing', FIRST_ROUND + 1, null]);
+  assert.deepEqual([state.hands.a.length, state.hands.c.length, state.hands.b], [state.round, state.round, undefined]);
+});
+
+test('playing again keeps whoever is here, including someone waiting to be dealt in', () => {
+  const { state, play } = room(['a', 'b', 'c']);
+  play('a', { type: 'start' });
+  play('b', { type: 'leave' });
+  play('c', { type: 'leave' });
+  assert.ok(state.stopped);
+  const finished = structuredClone(state);
+  play('a', { type: 'playAgain' });
+  assert.deepEqual([state.phase, state.stopped, state.players.map((p) => p.id)], ['lobby', null, ['a']]);
+
+  Object.assign(finished, { stopped: null, round: LAST_ROUND });
+  claim(finished, 'c', 't-c', nobody);
+  assert.equal(finished.phase, 'gameOver', 'coming back doesn’t reopen a finished game');
+  act(finished, 'a', { type: 'playAgain' }, { connected: new Set(['a', 'c']) });
+  assert.deepEqual(finished.players.map((p) => [p.id, p.gone, p.back, p.total]), [['a', false, false, 0], ['c', false, false, 0]]);
+});
+
+test('the games list only gives details to people who have played in the game', () => {
+  const { state, play } = room(['a', 'b', 'c']);
+  play('a', { type: 'start' });
+  play('c', { type: 'leave' });
+  assert.deepEqual(summaryFor(state, 'a stranger'), { code: 'TEST', phase: 'playing', you: null });
+  const mine = summaryFor(state, 't-a');
+  assert.deepEqual([mine.you, mine.left, mine.others, mine.round], ['a', false, ['b'], 3]);
+  assert.equal(mine.myTurn, state.turn === 'a');
+  assert.equal(mine.turn, state.turn);
+  assert.equal(summaryFor(state, 't-c').left, true);
+});
+
+test('players dropping in and out at random never break a game', () => {
+  let seed = 7;
+  const random = () => ((seed = (seed * 1103515245 + 12345) % 2 ** 31) / 2 ** 31);
+  for (let g = 0; g < 12; g++) {
+    const names = ['a', 'b', 'c', 'd', 'e'].slice(0, 2 + (g % 4));
+    const { state, ctx } = room(names, { helper: g % 2 === 0 });
+    act(state, 'a', { type: 'start' }, { ...ctx, random });
+    for (let i = 0; i < 6000 && (state.phase !== 'gameOver' || state.stopped); i++) {
+      const away = state.players.filter((p) => !present(p));
+      const here = state.players.filter(present);
+      if (here.length && random() < 0.03) act(state, here[Math.floor(random() * here.length)].id, { type: 'leave' }, { ...ctx, random });
+      else if (away.length && (state.stopped || random() < 0.06)) {
+        const { id } = away[Math.floor(random() * away.length)];
+        claim(state, id, `t-${id}`, nobody, random);
+      } else if (state.phase === 'roundEnd') act(state, hostOf(state, ctx.connected), { type: 'nextRound' }, { ...ctx, random });
+      else if (state.phase === 'playing') act(state, state.turn, chooseMove(viewFor(state, state.turn, ctx.connected)), { ...ctx, random });
+
+      assert.deepEqual(allCards(state).sort(), newDeck().sort(), 'every card is somewhere');
+      if (state.phase !== 'playing') continue;
+      const turn = state.players.find((p) => p.id === state.turn);
+      assert.ok(turn && !turn.gone && !state.laid[turn.id], 'it is always the turn of someone who can play');
+      assert.equal(state.hands[turn.id].length, state.round + (state.step === 'discard' ? 1 : 0));
+      for (const p of state.players) if (!p.gone && !state.laid[p.id] && p !== turn) assert.equal(state.hands[p.id].length, state.round);
+    }
+    assert.equal(state.phase, 'gameOver');
+    assert.equal(state.round, LAST_ROUND);
+    for (const p of state.players) {
+      assert.equal(p.rounds.length, 11);
+      if (!p.gone) assert.equal(p.total, p.rounds.reduce((sum, r) => sum + r.points, 0), 'totals add up');
+    }
   }
 });

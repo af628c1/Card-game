@@ -163,6 +163,20 @@ button:disabled { cursor: default; }
 .join { display: grid; grid-template-columns: 1fr auto; gap: .6rem; align-items: end; padding-top: 1rem; border-top: 1.5px solid var(--line); }
 .join .btn { min-height: 46px; }
 .links { display: flex; justify-content: center; gap: .5rem 1rem; flex-wrap: wrap; }
+.notice { padding: .7rem .9rem; background: var(--tray); border: 1.5px solid var(--mark); border-radius: 12px; font-weight: 700; }
+.games { text-align: left; }
+.games h2 { font-size: 1.75rem; margin-bottom: .5rem; }
+.games ul { list-style: none; padding: 0; display: grid; gap: .5rem; }
+.games .link { display: block; margin: .1rem auto 0; min-height: 44px; }
+.game {
+  width: 100%; min-height: 60px; display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 0 .75rem; padding: .5rem .9rem;
+  text-align: left; line-height: 1.3; background: var(--tray); border: 1.5px solid var(--line); border-radius: 12px;
+}
+.game:hover { border-color: var(--text-dim); }
+.game .who { font-weight: 700; font-size: 1.125rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.game .how { grid-row: 2; color: var(--text-dim); font-size: .95rem; }
+.game .yours { color: var(--mark-text); }
+.game .go { grid-area: 1 / 2 / 3; font-weight: 700; text-decoration: underline; text-underline-offset: .2em; }
 .fan { display: flex; justify-content: center; margin-bottom: .25rem; }
 .fan .card { --w: clamp(54px, 17vw, 72px); transform-origin: 50% 160%; margin: 0 -13px; }
 .fan .card:nth-child(1) { rotate: -22deg; } .fan .card:nth-child(2) { rotate: -11deg; } .fan .card:nth-child(4) { rotate: 11deg; } .fan .card:nth-child(5) { rotate: 22deg; }
@@ -285,6 +299,7 @@ button:disabled { cursor: default; }
 .pad tr > :first-child { width: 3.200rem; color: var(--text-dim); font-weight: 700; }
 .pad .todo th { opacity: .55; }
 .pad .out { font-weight: 900; background: radial-gradient(circle at center, #0000 .72em, var(--club) .74em .86em, #0000 .9em); }
+.pad .missed { font-style: italic; color: var(--text-dim); }
 .pad tfoot td { font-size: 1.25rem; font-weight: 900; }
 .pad tfoot > tr > * { border-top: 2px solid var(--text); }
 .pad .lead { background: var(--wild); }
