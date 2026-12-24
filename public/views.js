@@ -4,6 +4,7 @@ import {
   FIRST_ROUND, LAST_ROUND, MAX_PLAYERS, bestDiscard, cardName, isBook, isMeld, isRun, isWild, parse,
   rankLabel, rankPlural,
 } from './rules.js';
+import { Hand } from './hand.js';
 import { settings, THEMES } from './settings.js';
 
 export const esc = (text) =>
@@ -22,8 +23,8 @@ function cardFace(id) {
 const cardClass = (id, round) => `card s-${parse(id).suit ?? 'X'}${isWild(id, round) ? ' wild' : ''}`;
 
 /** A card that's just for looking at. */
-export const cardHtml = (id, round) =>
-  `<span class="${cardClass(id, round)}" data-face="${id}" role="img" aria-label="${cardName(id)}">${cardFace(id)}</span>`;
+export const cardHtml = (id, round, extra = '') =>
+  `<span class="${cardClass(id, round)} ${extra}" data-face="${id}" role="img" aria-label="${cardName(id)}">${cardFace(id)}</span>`;
 
 /** Short inline name such as "7♠", drawn with the suit icon. */
 function chip(id) {
@@ -177,9 +178,7 @@ export function tableView(view, hand, ui) {
       </div>
       ${laidOut(view)}
     </section>
-    ${me.laid
-      ? `<section class="hand done"><p>You’re done for this round. ${me.id === view.outBy ? 'You went out!' : `You scored ${me.laid.points}.`}</p></section>`
-      : handView(view, hand, ui)}
+    ${me.laid ? doneView(view, me) : handView(view, hand, ui)}
   </div>`;
 }
 
@@ -265,7 +264,7 @@ function laidOut(view) {
 const handCard = (id, view, ui) => {
   const on = ui.selected.has(id);
   const fresh = id === view.drawn;
-  return `<button class="${cardClass(id, view.round)} ${on ? 'on' : ''} ${fresh ? 'fresh' : ''}" data-card="${id}" aria-pressed="${on}"
+  return `<button class="${cardClass(id, view.round)} ${on ? 'on' : ''} ${fresh ? 'fresh' : ''}" data-card="${id}" data-face="${id}" aria-pressed="${on}"
     aria-label="${cardName(id)}${isWild(id, view.round) ? ', wild' : ''}${fresh ? ', just drawn' : ''}">${cardFace(id)}</button>`;
 };
 
@@ -298,6 +297,38 @@ function handView(view, hand, ui) {
     <div class="loose" data-drop="-1">${hand.loose.map((c) => handCard(c, view, ui)).join('')
       || '<span class="label">Every card is in a group.</span>'}</div>
     ${actionBar(view, hand, ui)}
+  </section>`;
+}
+
+/** After your last turn: watch whoever is playing, or just wait. */
+function doneView(view, me) {
+  const { watch, round } = view;
+  const result = `You’re done for this round. ${me.id === view.outBy ? 'You went out!' : `You scored ${me.laid.points}.`}`;
+  const name = watch && esc(view.players.find((p) => p.id === watch.id).name);
+  if (!watch || !settings.watch) {
+    return `
+    <section class="hand done">
+      <p>${result}</p>
+      ${watch ? `<button class="btn" data-do="watch">Watch ${name}’s turn</button>` : ''}
+    </section>`;
+  }
+  const hand = new Hand();
+  hand.sync('', watch.hand);
+  if (view.options.helper) hand.useBest(round);
+  else hand.sortLoose('rank', round);
+  const row = (cards) => cards.map((c) => cardHtml(c, round, c === watch.drawn ? 'fresh' : '')).join('');
+  return `
+  <section class="hand watching" data-watching="${watch.id}" aria-label="${name}’s hand">
+    <div class="tools">
+      <h3>${name}’s hand</h3>
+      <button class="btn small" data-do="watch">Stop watching</button>
+    </div>
+    <div class="cards">
+      ${hand.groups.length ? `<div class="groups">${hand.groups.map((g) => `
+        <div class="group good"><div class="fan-row">${row(g)}</div><span class="label">${groupLabel(g, round)}</span></div>`).join('')}</div>` : ''}
+      <div class="loose">${row(hand.loose)}</div>
+    </div>
+    <p class="hint">${result}</p>
   </section>`;
 }
 

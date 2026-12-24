@@ -28,6 +28,7 @@ You get an address like `wild-court.<your-name>.workers.dev` to share.
 - If someone drops out, the host can play their turn or remove them (tap their name). Someone switching devices can open the link and take their seat back.
 - Everyone picks their own colors (Sky, Meadow or Lilac) on their first visit. The gear at the top right changes them later, and each browser remembers its own.
 - Cards shuffle, deal and move between hands and piles. Tap to skip a deal, or turn animations off with the gear.
+- Once you're done for the round, you see the hand of whoever is still playing. A button switches between watching and just waiting. Players who are still in never see anyone's cards.
 - The hand helper finds your best sets and tells you when you can go out. The host can turn it off before the game starts for a harder game.
 
 ## Where things are

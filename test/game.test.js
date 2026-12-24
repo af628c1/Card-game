@@ -125,6 +125,35 @@ test('views never contain another player’s hand or the deck', () => {
   assert.ok(!json.includes('t-a'), 'tokens stay on the server');
 });
 
+test('only players who are done can watch, and only whoever is playing', () => {
+  const { state, play, ctx } = room(['a', 'b', 'c']);
+  play('a', { type: 'start' });
+  Object.assign(state, {
+    dealer: 'a', turn: 'b', deck: ['S4a', 'S5a', 'S6a'], discard: ['C13a'],
+    hands: { a: ['H4a', 'S9a', 'D11a'], b: ['H6a', 'S6b', 'D6a'], c: ['T7a', 'T9a', 'C10a'] },
+  });
+  const watch = (id) => viewFor(state, id, ctx.connected).watch;
+  assert.deepEqual(['a', 'b', 'c'].map(watch), [null, null, null]);
+
+  play('b', { type: 'draw', from: 'discard' });
+  play('b', { type: 'discard', card: 'C13a', goOut: true, melds: [['H6a', 'S6b', 'D6a']] });
+  assert.deepEqual(watch('b'), { id: 'c', hand: ['T7a', 'T9a', 'C10a'], drawn: null });
+  assert.equal(watch('a'), null, 'still to play');
+  assert.equal(watch('c'), null, 'playing');
+  play('c', { type: 'draw', from: 'deck' });
+  assert.equal(watch('b').hand.length, 4);
+  assert.equal(watch('b').drawn, viewFor(state, 'c', ctx.connected).drawn);
+  const json = JSON.stringify(viewFor(state, 'b', ctx.connected));
+  for (const card of [...state.hands.a, ...state.deck]) assert.ok(!json.includes(`"${card}"`), `${card} leaked`);
+
+  play('c', { type: 'discard', card: 'C10a', melds: [] });
+  assert.deepEqual([watch('b').id, watch('c').id, watch('a')], ['a', 'a', null]);
+  play('a', { type: 'draw', from: 'deck' });
+  play('a', { type: 'discard', card: 'D11a', melds: [] });
+  assert.equal(state.phase, 'roundEnd');
+  assert.deepEqual(['a', 'b', 'c'].map(watch), [null, null, null]);
+});
+
 test('host passes along while the host is away', () => {
   const { state } = room(['a', 'b', 'c']);
   assert.equal(hostOf(state, new Set(['a', 'b'])), 'a');

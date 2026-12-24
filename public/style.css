@@ -224,7 +224,11 @@ button:disabled { cursor: default; }
 /* Your hand */
 .hand { position: relative; padding: .6rem .75rem max(.6rem, env(safe-area-inset-bottom)); background: var(--tray); border-top: 1.5px solid var(--line); }
 .my-turn .hand { border-top-color: var(--mark); }
-.hand.done { text-align: center; padding-block: 1.25rem; }
+.hand.done { display: grid; justify-items: center; gap: .75rem; text-align: center; padding-block: 1.25rem; }
+.watching .card { touch-action: auto; }
+.watching h3 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-right: .3rem; color: var(--text); font-size: 1.125rem; }
+.watching .tools .btn { flex: none; }
+.watching .hint { padding: .5rem 0 .25rem; }
 .tools { display: flex; align-items: center; justify-content: center; gap: .4rem; margin-bottom: .6rem; color: var(--text-dim); }
 .tools .btn.small { padding-inline: .6em; }
 .mine { margin-right: .3rem; white-space: nowrap; }
