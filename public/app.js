@@ -344,6 +344,7 @@ const handlers = {
   sheet: ({ sheet, id }) => (ui.sheet = { name: sheet, id }),
   close: () => (ui.sheet = null),
   setting: ({ name, value }) => changeSetting(name, value),
+  watch: () => changeSetting('watch', !settings.watch),
   confirm: ({ type }) => (ui.sheet.confirm = type),
   share,
   home: () => goHome(),

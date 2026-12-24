@@ -13,7 +13,7 @@ const PACK = 16; // cards in the pack that gets shuffled
 const app = document.getElementById('app');
 const layer = document.getElementById('flights');
 const find = (selector) => app.querySelector(selector);
-const handCard = (id) => find(`.hand [data-card="${id}"]`);
+const handCard = (id) => find(`.hand [data-face="${id}"]`);
 const DECK = '.pile[data-from="deck"] .card';
 const PILE = '.pile[data-drop="discard"] .card';
 
@@ -193,7 +193,7 @@ function shuffle(start, riffles) {
 function deal(view, start) {
   dealing = true;
   shuffling = true;
-  const mine = [...app.querySelectorAll('.hand [data-card]')].map((el) => el.dataset.card);
+  const mine = [...app.querySelectorAll('.hand [data-face]')].map((el) => el.dataset.face);
   for (const card of mine) landing.add(card);
   expectOnPile(null);
 
@@ -228,10 +228,10 @@ function deal(view, start) {
 
 /** Note where everything is just before the page is redrawn. */
 export function beforeDraw() {
-  const cards = new Map([...app.querySelectorAll('.hand [data-card]')].map((el) => [el.dataset.card, box(el)]));
+  const cards = new Map([...app.querySelectorAll('.hand [data-face]')].map((el) => [el.dataset.face, box(el)]));
   for (const [card, from] of dropped) cards.set(card, from);
   dropped.clear();
-  return { cards, top };
+  return { cards, top, watching: find('.watching')?.dataset.watching };
 }
 
 /** After a redraw: animate each new event, and slide hand cards that changed place. */
@@ -243,10 +243,15 @@ export function afterDraw(view, events, was) {
     letGo();
     return dress();
   }
-  play(view, events, was);
-  for (const el of app.querySelectorAll('.hand [data-card]')) {
-    const from = was.cards.get(el.dataset.card);
-    if (!from || landing.has(el.dataset.card) || held?.card === el.dataset.card) continue;
+  const time = play(view, events, was);
+  const watching = find('.watching');
+  if (watching && watching.dataset.watching !== was.watching) {
+    // Someone else's hand comes up once the table is clear.
+    watching.querySelector('.cards').animate([{ opacity: 0 }, { opacity: 1 }], { duration: 250, delay: time, fill: 'backwards' });
+  }
+  for (const el of app.querySelectorAll('.hand [data-face]')) {
+    const from = was.cards.get(el.dataset.face);
+    if (!from || landing.has(el.dataset.face) || held?.card === el.dataset.face) continue;
     const to = box(el);
     const x = from.left - to.left;
     const y = from.top - to.top;
@@ -259,7 +264,7 @@ export function afterDraw(view, events, was) {
 
 function play(view, events, was) {
   const { you } = view;
-  let time = 0;
+  let time = 0; // when the next thing starts, and in the end how long it all takes
   for (const { what, who, card } of events) {
     const me = who === you;
     if (what === 'dealt') {
@@ -268,40 +273,42 @@ function play(view, events, was) {
       time = shuffle(time, 1);
     } else if (what === 'drew' || what === 'took') {
       const from = what === 'drew' ? DECK : PILE;
-      const mine = me ? view.drawn : null;
-      if (mine) landing.add(mine);
+      const drawn = me ? view.drawn : view.watch?.id === who ? view.watch.drawn : null;
+      const inSight = drawn && handCard(drawn);
+      if (inSight) landing.add(drawn);
       after(time, () => {
-        if (mine) toHand(mine, place(from), { reveal: what === 'drew' });
+        if (inSight) toHand(drawn, place(from), { reveal: what === 'drew' });
         else if (!me) fly({ card: what === 'took' ? card : null, from: place(from), to: seat(who), fade: 'out' });
       });
       time += FLY;
     } else if (what === 'discarded') {
-      const from = me ? (held?.card === card ? held.from : was.cards.get(card)) : null;
+      const from = held?.card === card ? held.from : was.cards.get(card); // unknown for a hand you can't see
       if (held?.card === card) letGo();
       expectOnPile(was.top);
-      after(time, () => toPile(card, from ?? seat(who), { fade: me ? null : 'in' }));
+      after(time, () => toPile(card, from ?? seat(who), { fade: from ? null : 'in' }));
       time += FLY;
     } else if (what === 'out' || what === 'laid') {
       layDown(view, who, was, Math.max(0, time - FLY / 2));
     }
   }
+  return time;
 }
 
 /** Sets going down on the table: into their row if it's on screen, or off to the middle. */
 function layDown(view, who, was, start) {
-  const me = who === view.you;
   const slots = [...app.querySelectorAll(`[data-laid="${who}"] [data-face]`)].filter((el) => el.offsetParent);
   if (slots.length) {
     slots.forEach((el, i) => {
       el.classList.add('landing');
+      const from = was.cards.get(el.dataset.face);
       fly({
-        card: el.dataset.face, from: (me && was.cards.get(el.dataset.face)) || seat(who), to: box(el), fade: me ? null : 'in', delay: start + i * 30,
+        card: el.dataset.face, from: from ?? seat(who), to: box(el), fade: from ? null : 'in', delay: start + i * 30,
         land: () => el.classList.remove('landing'),
       });
     });
-  } else if (me) {
+  } else {
     const cards = view.players.find((p) => p.id === who)?.laid;
-    const all = cards ? [...cards.melds.flat(), ...cards.dead] : [];
+    const all = cards ? [...cards.melds.flat(), ...cards.dead].filter((c) => was.cards.has(c)) : [];
     all.forEach((card, i) => fly({ card, from: was.cards.get(card), to: middle(36), fade: 'out', delay: start + i * 30 }));
   }
 }
@@ -314,6 +321,10 @@ export function playLast(view, events, done) {
   const was = beforeDraw();
   const last = events.filter((e) => ['drew', 'took', 'discarded'].includes(e.what));
   play({ ...view, drawn: null }, last, was);
+  for (const { what, card } of last) {
+    const el = what === 'discarded' && handCard(card);
+    if (el) el.style.visibility = 'hidden'; // its copy is on the way
+  }
   top = view.discardTop;
   dress();
   after(last.length * FLY + 350, done);
@@ -321,8 +332,8 @@ export function playLast(view, events, done) {
 
 /** Put the page in step with what's still in the air. Safe to call after any redraw. */
 export function dress() {
-  for (const el of app.querySelectorAll('.hand [data-card]')) {
-    el.classList.toggle('landing', landing.has(el.dataset.card) || held?.card === el.dataset.card);
+  for (const el of app.querySelectorAll('.hand [data-face]')) {
+    el.classList.toggle('landing', landing.has(el.dataset.face) || held?.card === el.dataset.face);
   }
   find('.table')?.classList.toggle('shuffling', shuffling);
   const pile = find(PILE);

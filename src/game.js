@@ -320,7 +320,14 @@ export function act(state, playerId, action, { connected, random = Math.random }
   }
 }
 
-/** Everything one player is allowed to see. Other hands are only ever a count. */
+/** Players who have laid down may see the cards of whoever is still playing. Nobody else may. */
+function watchable(state, playerId) {
+  const { turn } = state;
+  if (state.phase !== 'playing' || !state.laid[playerId] || state.laid[turn]) return null;
+  return { id: turn, hand: state.hands[turn], drawn: state.drawn };
+}
+
+/** Everything one player is allowed to see. Other hands are only a count, unless watchable. */
 export function viewFor(state, playerId, connected) {
   const over = state.phase === 'gameOver';
   return {
@@ -340,6 +347,7 @@ export function viewFor(state, playerId, connected) {
     discardCount: state.discard.length,
     hand: state.hands[playerId] ?? [],
     drawn: state.turn === playerId ? state.drawn : null,
+    watch: watchable(state, playerId),
     winners: over ? winners(state) : [],
     log: state.log,
     players: state.players.map((p) => ({
