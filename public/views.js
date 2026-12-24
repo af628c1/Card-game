@@ -21,8 +21,9 @@ function cardFace(id) {
 
 const cardClass = (id, round) => `card s-${parse(id).suit ?? 'X'}${isWild(id, round) ? ' wild' : ''}`;
 
-const still = (id, round, extra = '') =>
-  `<span class="${cardClass(id, round)} ${extra}" role="img" aria-label="${cardName(id)}">${cardFace(id)}</span>`;
+/** A card that's just for looking at. */
+export const cardHtml = (id, round) =>
+  `<span class="${cardClass(id, round)}" data-face="${id}" role="img" aria-label="${cardName(id)}">${cardFace(id)}</span>`;
 
 /** Short inline name such as "7♠", drawn with the suit icon. */
 function chip(id) {
@@ -48,7 +49,7 @@ const nameField = (name) => `
     <input name="name" value="${esc(name)}" maxlength="14" autocomplete="given-name" autocapitalize="words" required></label>`;
 
 export function homeView({ name, error, code = '', lastRoom, busy, pickTheme }) {
-  const fan = ['T13a', 'H12a', 'X1', 'C11a', 'D10a'].map((c) => still(c, 0)).join('');
+  const fan = ['T13a', 'H12a', 'X1', 'C11a', 'D10a'].map((c) => cardHtml(c, 0)).join('');
   return `
   <main class="home">
     ${gear('corner')}
@@ -171,7 +172,7 @@ export function tableView(view, hand, ui) {
         </button>
         <button class="pile" data-do="draw" data-from="discard" data-drop="discard" ${myTurn && view.step === 'draw' ? '' : 'disabled'}
           aria-label="Discard pile, top card ${view.discardTop ? cardName(view.discardTop) : 'none'}">
-          ${view.discardTop ? still(view.discardTop, view.round) : '<span class="card empty"></span>'}<span>Discard</span>
+          ${view.discardTop ? cardHtml(view.discardTop, view.round) : '<span class="card empty"></span>'}<span>Discard</span>
         </button>
       </div>
       ${laidOut(view)}
@@ -249,15 +250,15 @@ function status(view) {
 
 const setsRow = (laid, round) => `
   <div class="sets">
-    ${laid.melds.map((m) => `<span class="set">${m.map((c) => still(c, round)).join('')}</span>`).join('')}
-    ${laid.dead.length ? `<span class="set dead">${laid.dead.map((c) => still(c, round)).join('')}</span>` : ''}
+    ${laid.melds.map((m) => `<span class="set">${m.map((c) => cardHtml(c, round)).join('')}</span>`).join('')}
+    ${laid.dead.length ? `<span class="set dead">${laid.dead.map((c) => cardHtml(c, round)).join('')}</span>` : ''}
   </div>`;
 
 function laidOut(view) {
   const down = view.players.filter((p) => p.laid && !p.gone);
   if (!down.length) return '';
   return `<div class="laid">${down.map((p) => `
-    <div><h3>${p.id === view.you ? 'You' : esc(p.name)} <small>${p.id === view.outBy ? 'went out' : `+${p.laid.points}`}</small></h3>
+    <div data-laid="${p.id}"><h3>${p.id === view.you ? 'You' : esc(p.name)} <small>${p.id === view.outBy ? 'went out' : `+${p.laid.points}`}</small></h3>
       ${setsRow(p.laid, view.round)}</div>`).join('')}</div>`;
 }
 
@@ -417,6 +418,10 @@ function settingsSheet(open, view) {
   const sure = confirming(open, 'leave');
   return sheet('Settings', `
     ${themePicker('Colors')}
+    <label class="switch">
+      <input type="checkbox" data-change="animations" ${settings.animations ? 'checked' : ''}>
+      <span><b>Animations</b> Cards shuffle, deal and move around the table.</span>
+    </label>
     <p class="saved">Saved on this device.</p>
     ${view ? `<h3>Room ${view.code}</h3>
     <div class="stack">
@@ -450,7 +455,7 @@ export function sheetView(open, view) {
 
 const confirming = (open, what) => open.confirm === what;
 
-const example = (cards, round) => `<div class="sets"><span class="set">${cards.map((c) => still(c, round)).join('')}</span></div>`;
+const example = (cards, round) => `<div class="sets"><span class="set">${cards.map((c) => cardHtml(c, round)).join('')}</span></div>`;
 
 const rulesText = `
   <p><b>Lowest score after eleven rounds wins.</b> Get every card in your hand into books and runs before anyone else does.</p>
