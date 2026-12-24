@@ -1,0 +1,455 @@
+// Builds the HTML for each screen from the server's view and local UI state.
+
+import {
+  FIRST_ROUND, LAST_ROUND, MAX_PLAYERS, bestDiscard, cardName, isBook, isMeld, isRun, isWild, parse,
+  rankLabel, rankPlural,
+} from './rules.js';
+
+export const esc = (text) =>
+  String(text).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+
+const icon = (id) => `<svg aria-hidden="true"><use href="#s-${id}"/></svg>`;
+const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
+
+function cardFace(id) {
+  const { joker, suit, rank } = parse(id);
+  return joker
+    ? `<span class="idx">${icon('X')}<i>Joker</i></span><span class="pip">${icon('X')}</span>`
+    : `<span class="idx"><b>${rankLabel(rank)}</b>${icon(suit)}</span><span class="pip">${icon(suit)}</span>`;
+}
+
+const cardClass = (id, round) => `card s-${parse(id).suit ?? 'X'}${isWild(id, round) ? ' wild' : ''}`;
+
+const still = (id, round, extra = '') =>
+  `<span class="${cardClass(id, round)} ${extra}" role="img" aria-label="${cardName(id)}">${cardFace(id)}</span>`;
+
+/** Short inline name such as "7♠", drawn with the suit icon. */
+function chip(id) {
+  const { joker, suit, rank } = parse(id);
+  return joker ? 'a Joker' : `<span class="tag s-${suit}" aria-label="${cardName(id)}">${rankLabel(rank)}${icon(suit)}</span>`;
+}
+
+/* ---------- Home and lobby ---------- */
+
+const nameField = (name) => `
+  <label class="field"><span>Your name</span>
+    <input name="name" value="${esc(name)}" maxlength="14" autocomplete="given-name" autocapitalize="words" required></label>`;
+
+export function homeView({ name, error, code = '', lastRoom, busy }) {
+  const fan = ['T13a', 'H12a', 'X1', 'C11a', 'D10a'].map((c) => still(c, 0)).join('');
+  return `
+  <main class="home">
+    <div class="fan" aria-hidden="true">${fan}</div>
+    <h1>Wild Court</h1>
+    <p class="lede">Five suits, eleven rounds, and a new wild card every time.</p>
+    <form data-form="enter" class="panel" novalidate>
+      ${nameField(name)}
+      ${error ? `<p class="error" role="alert">${esc(error)}</p>` : ''}
+      <button class="btn primary" name="go" value="create" ${busy ? 'disabled' : ''}>Start a new room</button>
+      <div class="join">
+        <label class="field"><span>Room code</span>
+          <input name="code" class="code-input" value="${esc(code)}" maxlength="4" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="ABCD"></label>
+        <button class="btn" name="go" value="join" ${busy ? 'disabled' : ''}>Join room</button>
+      </div>
+    </form>
+    <p class="links">
+      ${lastRoom ? `<button class="link" data-do="rejoin">Back to room ${esc(lastRoom)}</button>` : ''}
+      <button class="link" data-do="sheet" data-sheet="rules">How to play</button>
+    </p>
+  </main>`;
+}
+
+export function inviteView({ code, name, error, players }) {
+  const here = players.length ? `${esc(listNames(players))} ${players.length === 1 ? 'is' : 'are'} here.` : 'Nobody else is here yet.';
+  return `
+  <main class="home">
+    ${codeCards(code)}
+    <h1>You’re invited</h1>
+    <p class="lede">${here}</p>
+    <form data-form="name" class="panel" novalidate>
+      ${nameField(name)}
+      ${error ? `<p class="error" role="alert">${esc(error)}</p>` : ''}
+      <button class="btn primary">Join the game</button>
+    </form>
+    <p class="links"><button class="link" data-do="home">Go to a different room</button></p>
+  </main>`;
+}
+
+export function startedView({ code, seats }) {
+  return `
+  <main class="home">
+    ${codeCards(code)}
+    <h1>Already dealt</h1>
+    <p class="lede">${seats.length
+      ? 'This game is under way. If one of these seats is yours, take it back.'
+      : 'This game is under way and every seat is taken. You can join when it finishes.'}</p>
+    <div class="panel stack">
+      ${seats.map((s) => `<button class="btn" data-do="claim" data-id="${s.id}">I’m ${esc(s.name)}</button>`).join('')}
+      <button class="btn ${seats.length ? 'quiet' : 'primary'}" data-do="retry">Check again</button>
+    </div>
+    <p class="links"><button class="link" data-do="home">Go to a different room</button></p>
+  </main>`;
+}
+
+function codeCards(code) {
+  const suits = 'THCD';
+  return `<div class="code-cards" role="img" aria-label="Room code ${[...code].join(' ')}">${[...code]
+    .map((letter, i) => `<span class="card s-${suits[i]}"><b>${letter}</b>${icon(suits[i])}</span>`).join('')}</div>`;
+}
+
+export function listNames(names) {
+  return names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`;
+}
+
+export function lobbyView(view) {
+  const host = view.host === view.you;
+  const hostName = view.players.find((p) => p.id === view.host)?.name;
+  const enough = view.players.length >= 2;
+  return `
+  <main class="home lobby">
+    ${codeCards(view.code)}
+    <p class="lede">Share this code, or send the link.</p>
+    <button class="btn" data-do="share">Share invite link</button>
+    <section class="panel">
+      <h2>At the table <small>${view.players.length} of ${MAX_PLAYERS}</small></h2>
+      <ul class="seats">${view.players.map((p) => `
+        <li class="${p.connected ? '' : 'away'}">
+          <span>${esc(p.name)}${p.id === view.you ? ' <small>you</small>' : ''}${p.id === view.host ? ' <small>host</small>' : ''}${p.connected ? '' : ' <small>away</small>'}</span>
+          ${host && p.id !== view.you ? `<button class="link" data-do="act" data-type="remove" data-id="${p.id}" aria-label="Remove ${esc(p.name)}">Remove</button>` : ''}
+        </li>`).join('')}
+      </ul>
+      <label class="switch">
+        <input type="checkbox" data-change="helper" ${view.options.helper ? 'checked' : ''} ${host ? '' : 'disabled'}>
+        <span><b>Hand helper</b> Finds your best sets and tells you when you can go out.</span>
+      </label>
+      ${host
+        ? `<button class="btn primary" data-do="act" data-type="start" ${enough ? '' : 'disabled'}>${enough ? 'Deal the first hand' : 'Waiting for one more player'}</button>`
+        : `<p class="wait">Waiting for ${esc(hostName)} to deal.</p>`}
+    </section>
+    <p class="links">
+      <button class="link" data-do="sheet" data-sheet="rules">How to play</button>
+      <button class="link" data-do="act" data-type="leave">Leave room</button>
+    </p>
+  </main>`;
+}
+
+/* ---------- The table ---------- */
+
+const roundTitle = (round) => `Round ${round - FIRST_ROUND + 1} of ${LAST_ROUND - FIRST_ROUND + 1}`;
+
+export function tableView(view, hand, ui) {
+  const me = view.players.find((p) => p.id === view.you);
+  const myTurn = view.turn === view.you;
+  return `
+  <div class="table ${myTurn ? 'my-turn' : ''} ${view.round >= 7 ? 'crowded' : ''}">
+    ${topBar(view)}
+    ${playersStrip(view)}
+    <section class="middle" aria-label="Table">
+      <div class="piles">
+        ${status(view)}
+        <button class="pile" data-do="draw" data-from="deck" ${myTurn && view.step === 'draw' ? '' : 'disabled'}>
+          <span class="card back"></span><span>Deck <small>${view.deckCount}</small></span>
+        </button>
+        <button class="pile" data-do="draw" data-from="discard" data-drop="discard" ${myTurn && view.step === 'draw' ? '' : 'disabled'}
+          aria-label="Discard pile, top card ${view.discardTop ? cardName(view.discardTop) : 'none'}">
+          ${view.discardTop ? still(view.discardTop, view.round) : '<span class="card empty"></span>'}<span>Discard</span>
+        </button>
+      </div>
+      ${laidOut(view)}
+    </section>
+    ${me.laid
+      ? `<section class="hand done"><p>You’re done for this round. ${me.id === view.outBy ? 'You went out!' : `You scored ${me.laid.points}.`}</p></section>`
+      : handView(view, hand, ui)}
+  </div>`;
+}
+
+function topBar(view) {
+  return `
+  <header class="bar">
+    <h1><span>${roundTitle(view.round)}</span> ${rankPlural(view.round)} are wild</h1>
+    <button class="btn small" data-do="sheet" data-sheet="scores">Scores</button>
+    <button class="btn small" data-do="sheet" data-sheet="menu" aria-label="Menu">Menu</button>
+  </header>`;
+}
+
+/** Everyone else, starting with whoever plays after you. */
+function playersStrip(view) {
+  const mine = view.players.findIndex((p) => p.id === view.you);
+  const others = [...view.players.slice(mine + 1), ...view.players.slice(0, mine)].filter((p) => !p.gone);
+  return `<ol class="players">${others.map((p) => {
+    const note = p.id === view.outBy ? 'Out!' : p.laid ? `+${p.laid.points}` : plural(p.cards, 'card');
+    return `<li><button class="player ${p.id === view.turn ? 'turn' : ''} ${p.connected ? '' : 'away'}" data-do="sheet" data-sheet="player" data-id="${p.id}"
+        ${p.id === view.turn ? 'aria-current="true"' : ''}>
+      <b>${esc(p.name)}</b>
+      <span>${p.connected ? note : 'Away'}</span>
+      <span class="total" aria-label="${p.total} points in total">${p.total}</span>
+    </button></li>`;
+  }).join('')}</ol>`;
+}
+
+function status(view) {
+  const name = (id) => esc(view.players.find((p) => p.id === id)?.name ?? 'Someone');
+  const who = (id) => (id === view.you ? 'You' : name(id));
+  const lastTurn = view.outBy && view.outBy !== view.you;
+  let line;
+  if (view.turn === view.you) {
+    line = view.step === 'draw'
+      ? (lastTurn ? `${name(view.outBy)} went out. This is your last turn: draw a card.` : 'Your turn. Draw a card.')
+      : (lastTurn ? 'Last turn: group what you can, then pick a discard.' : 'Pick a card to discard.');
+  } else {
+    line = `${name(view.turn)}’s ${view.outBy ? 'last ' : ''}turn`;
+  }
+
+  // What the player before us just did, since a card taken from the discard pile is public.
+  const recent = [];
+  for (const e of [...view.log].reverse()) {
+    if (e.what === 'dealt') {
+      if (!recent.length) recent.push(e);
+      break;
+    }
+    if (recent.length && e.who !== recent[0].who && e.who !== null) break;
+    if (['took', 'drew', 'discarded', 'out', 'laid', 'left', 'reshuffled', 'auto'].includes(e.what)) recent.unshift(e);
+  }
+  const words = {
+    dealt: () => 'dealt',
+    took: (e) => `took ${chip(e.card)}`,
+    drew: () => 'drew from the deck',
+    discarded: (e) => `discarded ${chip(e.card)}`,
+    out: () => 'went out',
+    laid: (e) => `scored ${e.points}`,
+    left: () => 'left the game',
+  };
+  const actor = recent.find((e) => e.who)?.who;
+  const did = recent.filter((e) => words[e.what]).map((e) => words[e.what](e));
+  const notes = [];
+  if (did.length) notes.push(`${who(actor)} ${did.length > 1 ? `${did.slice(0, -1).join(', ')} and ${did.at(-1)}` : did[0]}.`);
+  if (recent.some((e) => e.what === 'auto')) notes.push('(The host played that turn.)');
+  if (recent.some((e) => e.what === 'reshuffled')) notes.push('The discards were shuffled back into the deck.');
+  return `<div class="status"><p class="now">${line}</p><p class="last">${notes.join(' ')}</p></div>`;
+}
+
+const setsRow = (laid, round) => `
+  <div class="sets">
+    ${laid.melds.map((m) => `<span class="set">${m.map((c) => still(c, round)).join('')}</span>`).join('')}
+    ${laid.dead.length ? `<span class="set dead">${laid.dead.map((c) => still(c, round)).join('')}</span>` : ''}
+  </div>`;
+
+function laidOut(view) {
+  const down = view.players.filter((p) => p.laid && !p.gone);
+  if (!down.length) return '';
+  return `<div class="laid">${down.map((p) => `
+    <div><h3>${p.id === view.you ? 'You' : esc(p.name)} <small>${p.id === view.outBy ? 'went out' : `+${p.laid.points}`}</small></h3>
+      ${setsRow(p.laid, view.round)}</div>`).join('')}</div>`;
+}
+
+const handCard = (id, view, ui) => {
+  const on = ui.selected.has(id);
+  const fresh = id === view.drawn;
+  return `<button class="${cardClass(id, view.round)} ${on ? 'on' : ''} ${fresh ? 'fresh' : ''}" data-card="${id}" aria-pressed="${on}"
+    aria-label="${cardName(id)}${isWild(id, view.round) ? ', wild' : ''}${fresh ? ', just drawn' : ''}">${cardFace(id)}</button>`;
+};
+
+function groupLabel(group, round) {
+  if (isBook(group, round)) return 'Book';
+  if (isRun(group, round)) return 'Run';
+  return 'Not a set yet';
+}
+
+function handView(view, hand, ui) {
+  const sel = [...ui.selected];
+  const { round } = view;
+  const me = view.players.find((p) => p.id === view.you);
+  const addable = (cards) => sel.length && sel.some((c) => !cards.includes(c));
+  return `
+  <section class="hand" aria-label="Your hand">
+    <div class="tools">
+      <span class="mine">You: <b>${me.total}</b></span>
+      <button class="btn small" data-do="sort" data-by="rank">By number</button>
+      <button class="btn small" data-do="sort" data-by="suit">By suit</button>
+      ${view.options.helper ? '<button class="btn small" data-do="arrange">Best sets</button>' : ''}
+    </div>
+    ${hand.groups.length ? `<div class="groups">${hand.groups.map((g, i) => `
+      <div class="group ${isMeld(g, round) ? 'good' : ''}" data-drop="${i}">
+        <div class="fan-row">${g.map((c) => handCard(c, view, ui)).join('')}</div>
+        ${addable(g)
+          ? `<button class="link" data-do="add" data-group="${i}">Add here</button>`
+          : `<span class="label">${groupLabel(g, round)}</span>`}
+      </div>`).join('')}</div>` : ''}
+    <div class="loose" data-drop="-1">${hand.loose.map((c) => handCard(c, view, ui)).join('')
+      || '<span class="label">Every card is in a group.</span>'}</div>
+    ${actionBar(view, hand, ui)}
+  </section>`;
+}
+
+let nudgeCache = {};
+/** With the helper on: the discard that would let this player go out, if any. */
+export function wayOut(view) {
+  if (!view.options.helper || view.turn !== view.you || view.step !== 'discard' || view.outBy) return null;
+  const key = `${view.game}/${view.round}/${view.hand.join()}`;
+  if (nudgeCache.key !== key) {
+    const best = bestDiscard(view.hand, view.round);
+    nudgeCache = { key, plan: best.points === 0 ? best : null };
+  }
+  return nudgeCache.plan;
+}
+
+function actionBar(view, hand, ui) {
+  const sel = [...ui.selected];
+  const { round } = view;
+  const buttons = [];
+  const discarding = view.turn === view.you && view.step === 'discard';
+  if (discarding && sel.length === 1) {
+    const [card] = sel;
+    const plan = hand.planFor(card, round, view.options.helper);
+    if (view.outBy) {
+      buttons.push(`<button class="btn primary" data-do="discard">Discard ${chip(card)} and score ${plan.points}</button>`);
+    } else if (plan.points === 0) {
+      buttons.push(`<button class="btn primary" data-do="goOut">Go out</button>`);
+      buttons.push(`<button class="btn" data-do="discard">Just discard ${chip(card)}</button>`);
+    } else {
+      buttons.push(`<button class="btn primary" data-do="discard">Discard ${chip(card)}</button>`);
+    }
+  }
+  if (sel.length > 1) {
+    const whole = hand.groups.some((g) => g.length === sel.length && sel.every((c) => g.includes(c)));
+    const label = isBook(sel, round) ? 'Make a book' : isRun(sel, round) ? 'Make a run' : 'Group together';
+    if (!whole) buttons.push(`<button class="btn ${isMeld(sel, round) ? 'primary' : ''}" data-do="group">${label}</button>`);
+  }
+  if (sel.some((c) => hand.groupOf(c) >= 0)) buttons.push('<button class="btn" data-do="ungroup">Ungroup</button>');
+  if (!sel.length && wayOut(view)) {
+    buttons.push('<span class="hint strong">You can go out!</span><button class="btn primary" data-do="showOut">Show me</button>');
+  }
+  if (!buttons.length) {
+    const hint = discarding
+      ? 'Tap a card to discard it, or tap several to group them.'
+      : 'Tap or drag cards to group them.';
+    buttons.push(`<span class="hint">${hint}</span>`);
+  }
+  return `<div class="actions">${buttons.join('')}</div>`;
+}
+
+/* ---------- Results and scores ---------- */
+
+export function resultsView(view) {
+  const over = view.phase === 'gameOver';
+  const host = view.host === view.you;
+  const hostName = esc(view.players.find((p) => p.id === view.host)?.name ?? 'the host');
+  const name = (id) => (id === view.you ? 'You' : esc(view.players.find((p) => p.id === id).name));
+  const present = view.players.filter((p) => !p.gone);
+  const finished = present.every((p) => p.laid);
+  const title = over
+    ? (view.winners.length > 1
+      ? `${listNames(view.winners.map(name))} tie!`
+      : `${name(view.winners[0])} ${view.winners[0] === view.you ? 'win' : 'wins'}!`)
+    : `${name(view.outBy)} went out`;
+  const sub = over
+    ? `Lowest score: ${Math.min(...present.map((p) => p.total))} points.`
+    : `${roundTitle(view.round)} is done. ${rankPlural(view.round + 1)} are wild next.`;
+  const next = over
+    ? { type: 'playAgain', label: 'Play again', wait: `Waiting for ${hostName} to start another game.` }
+    : { type: 'nextRound', label: `Deal round ${view.round - FIRST_ROUND + 2}`, wait: `Waiting for ${hostName} to deal.` };
+  return `
+  <main class="results ${over ? 'over' : ''}">
+    <header>
+      ${over ? `<div class="crown" aria-hidden="true">${icon('X')}</div>` : ''}
+      <h1>${title}</h1><p class="lede">${sub}</p>
+      ${host ? `<button class="btn primary" data-do="act" data-type="${next.type}">${next.label}</button>` : `<p class="wait">${next.wait}</p>`}
+    </header>
+    ${finished ? `<section class="reveal">${present.map((p) => `
+      <div><h3>${name(p.id)} <small>${p.id === view.outBy ? 'went out' : `+${p.laid.points}`}</small></h3>${setsRow(p.laid, view.round)}</div>`).join('')}
+    </section>` : ''}
+    <section class="pad-wrap">${scorePad(view)}</section>
+    <p class="links"><button class="link" data-do="sheet" data-sheet="menu">Menu</button></p>
+  </main>`;
+}
+
+/** The paper score sheet: a column per player, a row per round. */
+function scorePad(view) {
+  const present = view.players.filter((p) => !p.gone);
+  const played = Math.max(0, ...view.players.map((p) => p.rounds.length));
+  const low = played ? Math.min(...present.map((p) => p.total)) : null;
+  const rows = [];
+  for (let r = FIRST_ROUND; r <= LAST_ROUND; r++) {
+    const i = r - FIRST_ROUND;
+    rows.push(`<tr class="${i >= played ? 'todo' : ''}"><th scope="row">${rankPlural(r).replace('Jacks', 'J').replace('Queens', 'Q').replace('Kings', 'K').replace('s', '')}</th>${
+      view.players.map((p) => {
+        const cell = p.rounds[i];
+        return `<td class="${cell?.out ? 'out' : ''}">${cell ? cell.points : ''}${cell?.out ? '<span class="sr">, went out</span>' : ''}</td>`;
+      }).join('')}</tr>`);
+  }
+  return `
+  <table class="pad">
+    <thead><tr><th scope="col">Wild</th>${view.players.map((p) =>
+      `<th scope="col" class="${p.gone ? 'gone' : ''}">${p.id === view.you ? 'You' : esc(p.name)}</th>`).join('')}</tr></thead>
+    <tbody>${rows.join('')}</tbody>
+    <tfoot><tr><th scope="row">Total</th>${view.players.map((p) =>
+      `<td class="${!p.gone && p.total === low ? 'lead' : ''} ${p.gone ? 'gone' : ''}">${p.total}</td>`).join('')}</tr></tfoot>
+  </table>
+  <p class="key">Lowest total wins. Circled scores went out.</p>`;
+}
+
+/* ---------- Pop-up sheets ---------- */
+
+const sheet = (title, body) => `
+  <div class="sheet-head"><h2 id="sheet-title">${title}</h2><button class="btn small" data-do="close">Close</button></div>
+  <div class="sheet-body">${body}</div>`;
+
+export function sheetView(open, view) {
+  if (open.name === 'rules') return sheet('How to play', rulesText);
+  if (!view) return null;
+  if (open.name === 'scores') return sheet('Scores', scorePad(view));
+  if (open.name === 'menu') {
+    return sheet(`Room ${view.code}`, `<div class="stack">
+      <button class="btn" data-do="sheet" data-sheet="rules">How to play</button>
+      <button class="btn" data-do="share">Share invite link</button>
+      <button class="btn danger" data-do="${confirming(open, 'leave') ? 'act' : 'confirm'}" data-type="leave">${
+        confirming(open, 'leave') ? 'Yes, leave for good' : 'Leave game'}</button>
+    </div>`);
+  }
+  if (open.name === 'player') {
+    const p = view.players.find((x) => x.id === open.id && !x.gone);
+    if (!p) return null;
+    const host = view.host === view.you;
+    const sure = confirming(open, 'remove');
+    return sheet(esc(p.name), `
+      <p>${plural(p.total, 'point')} so far${view.dealer === p.id ? ', dealt this round' : ''}. ${p.connected ? '' : 'They’re away right now and can come back with the same link.'}</p>
+      ${p.laid ? setsRow(p.laid, view.round) : ''}
+      ${host ? `<div class="stack">
+        ${view.turn === p.id ? `<button class="btn" data-do="act" data-type="autoPlay" data-id="${p.id}">Play this turn for ${esc(p.name)}</button>` : ''}
+        <button class="btn danger" data-do="${sure ? 'act' : 'confirm'}" data-type="remove" data-id="${p.id}">${
+          sure ? `Yes, remove ${esc(p.name)} for good` : `Remove ${esc(p.name)} from the game`}</button>
+      </div>` : ''}`);
+  }
+  return null;
+}
+
+const confirming = (open, what) => open.confirm === what;
+
+const example = (cards, round) => `<div class="sets"><span class="set">${cards.map((c) => still(c, round)).join('')}</span></div>`;
+
+const rulesText = `
+  <p><b>Lowest score after eleven rounds wins.</b> Get every card in your hand into books and runs before anyone else does.</p>
+  <h3>The cards</h3>
+  <p>Two decks with five suits (stars, hearts, clubs, spades, diamonds), 3 up to King, plus six Jokers. There are no aces or twos.</p>
+  <h3>Rounds and wild cards</h3>
+  <p>You get 3 cards in round one, 4 in round two, and so on up to 13. The number of cards is also what’s wild: 3s, then 4s, all the way to Kings. Jokers are always wild. Wild cards look gold.</p>
+  <h3>Your turn</h3>
+  <p>Draw one card, from the deck or the top of the discard pile. Then discard one.</p>
+  <h3>Books</h3>
+  <p>Three or more cards of the same number, in any suits.</p>
+  ${example(['H8a', 'S8a', 'T8a'], 5)}
+  <h3>Runs</h3>
+  <p>Three or more in a row, all the same suit. Wild cards can fill in for anything, and you can use as many as you like. Here a wild 5 stands in for the 9.</p>
+  ${example(['C8a', 'D5a', 'C10a'], 5)}
+  <h3>Going out</h3>
+  <p>When all your cards but one are in books and runs, discard the last one and go out. You score zero. Everyone else gets one more turn, then lays down what they can. You can’t add to other people’s sets.</p>
+  <h3>Scoring</h3>
+  <p>Cards you couldn’t use count against you:</p>
+  <table class="points"><tbody>
+    <tr><th>3 to 10</th><td>face value</td></tr>
+    <tr><th>Jack, Queen, King</th><td>11, 12, 13</td></tr>
+    <tr><th>This round’s wild card</th><td>20</td></tr>
+    <tr><th>Joker</th><td>50</td></tr>
+  </tbody></table>
+  <h3>On this screen</h3>
+  <p>Tap cards to pick them, then use the buttons at the bottom to group or discard. You can also drag cards around, or drag one onto the discard pile. Tap a player to see what they laid down.</p>`;
