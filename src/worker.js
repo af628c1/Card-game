@@ -2,11 +2,13 @@
 // Object, which holds that room's game and everyone's live connections.
 
 import { DurableObject } from 'cloudflare:workers';
-import { act, claim, createGame, GameError, join, viewFor } from './game.js';
+import { chooseMove } from './bot.js';
+import { act, botToPlay, claim, createGame, GameError, join, viewFor } from './game.js';
 
 const CODE_LETTERS = 'BCDFGHJKLMNPQRSTVWXZ'; // no vowels, so no accidental words
 const KEEP_DAYS = 30;
 const DAY = 24 * 60 * 60 * 1000;
+const BOT_PAUSE = 1100; // ms before each bot draw or discard, so people can follow along
 const PING_LIMIT = 100_000; // ms without a ping before a player shows as away
 
 function random() {
@@ -110,6 +112,25 @@ export class Room extends DurableObject {
         send(ws, { type: 'removed' });
       }
     }
+    this.wakeBot();
+  }
+
+  /**
+   * If it's a computer player's turn, play its next step after a short pause.
+   * Called after every broadcast, so a room that restarted mid-turn picks up
+   * again as soon as someone reconnects.
+   */
+  wakeBot() {
+    if (this.botTimer || !botToPlay(this.game)) return;
+    this.botTimer = setTimeout(async () => {
+      this.botTimer = null;
+      const id = botToPlay(this.game);
+      if (!id) return;
+      const connected = this.connected();
+      act(this.game, id, chooseMove(viewFor(this.game, id, connected)), { connected, random });
+      await this.save();
+      this.broadcast();
+    }, Number(this.env.BOT_PAUSE ?? BOT_PAUSE));
   }
 
   async webSocketMessage(ws, data) {
@@ -148,7 +169,7 @@ export class Room extends DurableObject {
     if (!player && seat) player = claim(game, seat, token, this.connected());
     if (!player && game.phase !== 'lobby') {
       const connected = this.connected();
-      const seats = game.players.filter((p) => !p.gone && !connected.has(p.id));
+      const seats = game.players.filter((p) => !p.gone && !p.bot && !connected.has(p.id));
       return send(ws, { type: 'started', seats: seats.map(({ id, name }) => ({ id, name })) });
     }
     if (!player) {

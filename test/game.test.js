@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { act, claim, createGame, hostOf, join, viewFor, winners } from '../src/game.js';
+import { chooseMove } from '../src/bot.js';
+import { act, botToPlay, claim, createGame, hostOf, join, viewFor, winners } from '../src/game.js';
 import { bestDiscard, newDeck } from '../public/rules.js';
 
 function room(names, options = {}) {
@@ -204,5 +205,61 @@ test('whole games play through with 2 to 7 players and no card goes missing', ()
     play('a', { type: 'playAgain' });
     assert.equal(state.phase, 'lobby');
     assert.equal(state.players[0].total, 0);
+  }
+});
+
+test('the host can fill seats with computer players', () => {
+  const { state, play } = room(['Jester', 'b']);
+  assert.throws(() => play('b', { type: 'addBot' }), /host/);
+  play('b', { type: 'leave' });
+  const a = 'Jester';
+  for (let i = 0; i < 6; i++) play(a, { type: 'addBot' });
+  assert.throws(() => play(a, { type: 'addBot' }), /full/);
+  assert.equal(new Set(state.players.map((p) => p.name)).size, 7, 'names never clash');
+  assert.equal(new Set(state.players.map((p) => p.id)).size, 7);
+  play(a, { type: 'remove', playerId: 'bot2' });
+  play(a, { type: 'addBot' });
+  assert.equal(new Set(state.players.map((p) => p.id)).size, 7, 'ids are not reused while taken');
+  play(a, { type: 'start' });
+  assert.throws(() => play(a, { type: 'addBot' }), /already started/);
+});
+
+test('a bot is never the host, and its seat can’t be claimed', () => {
+  const { state, play } = room(['a']);
+  play('a', { type: 'addBot' });
+  assert.equal(hostOf(state, new Set()), 'a');
+  assert.throws(() => claim(state, 'bot1', 'new', new Set()), /gone/);
+  play('a', { type: 'leave' });
+  assert.deepEqual(state.players, [], 'bots don’t keep an empty room');
+});
+
+test('the game ends when only bots are left', () => {
+  const { state, play } = room(['a']);
+  for (let i = 0; i < 3; i++) play('a', { type: 'addBot' });
+  play('a', { type: 'start' });
+  play('a', { type: 'leave' });
+  assert.equal(state.phase, 'gameOver');
+  assert.equal(botToPlay(state), null);
+});
+
+test('bots play whole games by the rules, from their own view only', () => {
+  for (const [bots, helper] of [[1, true], [1, false], [3, false], [6, true]]) {
+    const { state, play, ctx } = room(['a'], { helper });
+    for (let i = 0; i < bots; i++) play('a', { type: 'addBot' });
+    play('a', { type: 'start' });
+    const deck = newDeck().sort().join();
+    let turns = 0;
+    while (state.phase !== 'gameOver') {
+      assert.ok(++turns < 5000, 'game never ends');
+      if (state.phase === 'roundEnd') {
+        play('a', { type: 'nextRound' });
+        continue;
+      }
+      assert.equal(botToPlay(state), state.turn === 'a' ? null : state.turn);
+      const { turn } = state;
+      play(turn, chooseMove(viewFor(state, turn, ctx.connected)));
+      assert.equal(allCards(state).sort().join(), deck);
+    }
+    assert.equal(state.round, 13);
   }
 });

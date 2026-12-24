@@ -9,6 +9,9 @@ import {
 /** A move that isn't allowed. The message is shown to the player. */
 export class GameError extends Error {}
 
+// One per seat, so there are enough even when people have picked some of the same names.
+const BOT_NAMES = ['Duchess', 'Jester', 'Baron', 'Minstrel', 'Countess', 'Squire', 'Falconer'];
+
 const check = (ok, message) => {
   if (!ok) throw new GameError(message);
 };
@@ -38,10 +41,11 @@ export function createGame(code) {
 
 const find = (state, id) => state.players.find((p) => p.id === id);
 const active = (state) => state.players.filter((p) => !p.gone);
+const people = (state) => active(state).filter((p) => !p.bot);
 
-/** The first player to join runs the room, or the next one along while they're away. */
+/** The first person to join runs the room, or the next one along while they're away. */
 export function hostOf(state, connected) {
-  const players = active(state);
+  const players = people(state);
   return (players.find((p) => connected.has(p.id)) ?? players[0])?.id ?? null;
 }
 
@@ -59,10 +63,25 @@ export function join(state, { id, token, name }) {
   state.players.push({ id, token, name: cleanName(state, name), total: 0, rounds: [], gone: false });
 }
 
+function addBot(state) {
+  const taken = active(state).map((p) => p.name.toLowerCase());
+  const name = BOT_NAMES.find((n) => !taken.includes(n.toLowerCase()));
+  let n = 1;
+  while (find(state, `bot${n}`)) n++;
+  join(state, { id: `bot${n}`, token: null, name });
+  state.players.at(-1).bot = true;
+}
+
+/** The computer player whose turn it is, if any. */
+export function botToPlay(state) {
+  const player = state?.phase === 'playing' ? find(state, state.turn) : null;
+  return player?.bot ? player.id : null;
+}
+
 /** Take over an absent player's seat, e.g. after switching from phone to laptop. */
 export function claim(state, playerId, token, connected) {
   const player = find(state, playerId);
-  check(player && !player.gone, 'That seat is gone.');
+  check(player && !player.gone && !player.bot, 'That seat is gone.');
   check(!connected.has(playerId), `${player.name} is already connected.`);
   player.token = token;
   return player;
@@ -200,11 +219,12 @@ function remove(state, playerId) {
   check(player && !player.gone, 'That player has already left.');
   if (state.phase === 'lobby') {
     state.players = state.players.filter((p) => p !== player);
+    if (!people(state).length) state.players = [];
     return;
   }
   player.gone = true;
   log(state, 'left', playerId);
-  if (active(state).length < MIN_PLAYERS) {
+  if (active(state).length < MIN_PLAYERS || !people(state).length) {
     state.phase = 'gameOver';
     state.turn = null;
     state.step = null;
@@ -245,6 +265,10 @@ export function act(state, playerId, action, { connected, random = Math.random }
       hostOnly();
       check(state.phase === 'lobby', 'You can only change that before the game starts.');
       state.options.helper = !!action.on;
+      break;
+    case 'addBot':
+      hostOnly();
+      addBot(state);
       break;
     case 'start':
       hostOnly();
@@ -322,7 +346,8 @@ export function viewFor(state, playerId, connected) {
       id: p.id,
       name: p.name,
       gone: p.gone,
-      connected: connected.has(p.id),
+      bot: !!p.bot,
+      connected: !!p.bot || connected.has(p.id),
       cards: state.hands[p.id]?.length ?? 0,
       total: p.total,
       rounds: p.rounds,

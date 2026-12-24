@@ -1,6 +1,6 @@
 # Wild Court
 
-A card game for the family, played in the browser. Same rules as Five Crowns: five suits, eleven rounds, a new wild card each round, lowest score wins. One person makes a room, everyone else joins with the four-letter code or the link. 2 to 7 players.
+A card game for the family, played in the browser. Same rules as Five Crowns: five suits, eleven rounds, a new wild card each round, lowest score wins. One person makes a room, everyone else joins with the four-letter code or the link. 2 to 7 players, and any of them can be computer players, so you can play on your own.
 
 ## Play on your own computer
 
@@ -34,6 +34,7 @@ You get an address like `wild-court.<your-name>.workers.dev` to share.
 | --- | --- |
 | `public/rules.js` | Cards, books, runs, scoring, and the best-hand solver. Used by server and browser. |
 | `src/game.js` | Turns, going out, rounds, totals. |
+| `src/bot.js` | How computer players choose their moves. |
 | `src/worker.js` | Rooms, connections, saving. |
 | `public/app.js`, `views.js`, `hand.js`, `style.css` | What you see and touch. |
 
