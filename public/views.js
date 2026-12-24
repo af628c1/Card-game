@@ -146,7 +146,7 @@ export function startedView({ code, seats }) {
     <p class="lede">${mine
       ? 'Your seat is saved.'
       : seats.length
-        ? 'This game is under way. If one of these seats is yours, take it back.'
+        ? 'This game is under way. If one of these seats is yours, ask to be let back in.'
         : 'This game is under way and every seat is taken. You can join when it finishes.'}</p>
     <div class="panel stack">
       ${mine ? `<button class="btn primary" data-do="claim" data-id="${mine.id}">Rejoin as ${esc(mine.name)}</button>` : ''}
@@ -155,6 +155,31 @@ export function startedView({ code, seats }) {
     </div>
     <p class="links"><button class="link" data-do="home">Main menu</button></p>
   </main>`;
+}
+
+/** Waiting for the host to let us into a seat from this device. */
+export function askingView({ code, name, host }) {
+  return `
+  <main class="home">
+    ${gear('corner')}
+    ${codeCards(code)}
+    <h1>One moment</h1>
+    <p class="lede" role="status">${host
+      ? `Asking ${esc(host)} to let you in as ${esc(name)}.`
+      : `Someone in the game has to let you in as ${esc(name)}, and nobody is there right now. Keep this page open, or try again when they are.`}</p>
+    <p class="links"><button class="link" data-do="notMe">Cancel</button></p>
+  </main>`;
+}
+
+/** Shown to the host when someone asks for a seat. */
+export function askBanner(asks = []) {
+  const [ask] = asks;
+  return ask ? `
+  <aside class="ask" role="alert">
+    <p><b>Someone on a new device says they’re ${esc(ask.name)}.</b> They’ll see ${esc(ask.name)}’s cards, so check it’s really them.</p>
+    <button class="btn small primary" data-do="answer" data-id="${ask.id}" data-yes="1">Let them in</button>
+    <button class="btn small" data-do="answer" data-id="${ask.id}">No</button>
+  </aside>` : '';
 }
 
 function codeCards(code) {
@@ -517,8 +542,8 @@ function settingsSheet(open, view) {
       <p class="saved">Going to the main menu keeps your seat. The game will be in your list.</p>
       <button class="btn" data-do="sheet" data-sheet="rules">How to play</button>
       <button class="btn" data-do="share">Share invite link</button>
-      ${sure && view.phase !== 'lobby' ? '<p class="saved">The others will play on without you. You can still rejoin later, but any round you miss counts as that round’s highest score.</p>' : ''}
-      <button class="btn danger" data-do="${sure ? 'act' : 'confirm'}" data-type="leave">${sure ? 'Yes, leave' : 'Leave game'}</button>
+      ${sure && view.phase !== 'lobby' ? '<p class="saved">You won’t be able to come back to this game. To take a break, use Main menu instead.</p>' : ''}
+      <button class="btn danger" data-do="${sure ? 'act' : 'confirm'}" data-type="leave">${sure ? 'Yes, leave for good' : 'Leave game'}</button>
     </div>` : ''}`);
 }
 

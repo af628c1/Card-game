@@ -8,7 +8,7 @@ import { applySettings, changeSetting, hasPickedTheme, settings } from './settin
 import { forgetRoom, knownRooms, rememberRoom } from './rooms.js';
 import { store } from './store.js';
 import {
-  gamesList, homeView, inviteView, lobbyView, resultsView, sheetView, startedView, tableView, wayOut,
+  askBanner, askingView, gamesList, homeView, inviteView, lobbyView, resultsView, sheetView, startedView, tableView, wayOut,
 } from './views.js';
 
 const app = document.getElementById('app');
@@ -41,6 +41,7 @@ const ui = {
   ending: false, // the round's last discard is still landing
   seats: [],
   players: [],
+  asking: null, // whose seat we've asked for, and who can say yes
   games: [], // for the list on the home page
   allGames: false,
 };
@@ -138,15 +139,24 @@ function receive(message) {
       ui.seats = message.seats;
       net.seat = null;
       break;
+    case 'asking':
+      ui.screen = 'asking';
+      ui.asking = message;
+      break;
+    case 'refused':
+      net.seat = null;
+      toast('You weren’t let into that seat.');
+      hello(); // Back to the choice of seats.
+      return;
     case 'noRoom':
       forgetRoom(ui.code);
       goHome(`There’s no room ${ui.code}. Check the code and try again.`);
       break;
     case 'removed':
-      if (ui.view?.phase === 'lobby') {
-        forgetRoom(ui.code); // Nothing to come back to: the seat is only a name on a list.
+      if (ui.leaving || ui.view?.phase === 'lobby') {
+        forgetRoom(ui.code); // No seat to come back to.
         goHome(ui.leaving ? '' : 'You’re no longer in that room.');
-      } else goHome('', ui.leaving ? '' : 'The host took you out of that game, but you can rejoin it here.');
+      } else goHome('', 'The host took you out of that game, but you can rejoin it here.');
       break;
     case 'error':
       returnHeld();
@@ -283,10 +293,12 @@ function render() {
     html = homeView({ name, error: ui.error, notice: ui.notice, code: typed.code ?? '', games: gamesList(ui.games, ui.allGames), busy: ui.busy, pickTheme });
   } else if (ui.screen === 'connecting') html = '<main class="home"><p class="lede">Finding the room…</p><p class="links"><button class="link" data-do="home">Main menu</button></p></main>';
   else if (ui.screen === 'invite') html = inviteView({ code: ui.code, name, error: ui.error, players: ui.players, pickTheme });
+  else if (ui.screen === 'asking') html = askingView({ code: ui.code, ...ui.asking });
   else if (ui.screen === 'started') html = startedView({ code: ui.code, seats: ui.seats });
   else if (ui.view.phase === 'lobby') html = lobbyView(ui.view);
   else if (ui.view.phase === 'playing') html = tableView(ui.view, ui.hand, ui);
   else html = resultsView(ui.view);
+  if (ui.screen === 'room') html = askBanner(ui.view.asks) + html;
   if (ui.screen !== 'home' && !online()) html += '<div class="offline" role="status">Reconnecting…</div>';
 
   const strip = app.querySelector('.players')?.scrollLeft;
@@ -386,6 +398,14 @@ const handlers = {
   claim({ id }) {
     net.seat = id;
     hello();
+  },
+  notMe() {
+    net.seat = null;
+    ui.screen = 'connecting';
+    openSocket();
+  },
+  answer({ id, yes }) {
+    if (online()) net.ws.send(JSON.stringify({ type: 'answer', id, yes: !!yes }));
   },
   act({ type, id }) {
     if (type === 'leave') ui.leaving = true;

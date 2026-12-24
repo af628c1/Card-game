@@ -163,6 +163,12 @@ button:disabled { cursor: default; }
 .join { display: grid; grid-template-columns: 1fr auto; gap: .6rem; align-items: end; padding-top: 1rem; border-top: 1.5px solid var(--line); }
 .join .btn { min-height: 46px; }
 .links { display: flex; justify-content: center; gap: .5rem 1rem; flex-wrap: wrap; }
+.ask {
+  position: sticky; top: 0; z-index: 3; max-width: 62rem; margin: 0 auto; display: flex; flex-wrap: wrap; justify-content: center; gap: .5rem;
+  padding: max(.7rem, env(safe-area-inset-top)) .9rem .7rem; background: var(--paper); border-bottom: 2px solid var(--mark); text-align: center;
+}
+.ask p { flex: 1 0 100%; }
+.ask .btn { min-height: 44px; }
 .notice { padding: .7rem .9rem; background: var(--tray); border: 1.5px solid var(--mark); border-radius: 12px; font-weight: 700; }
 .games { text-align: left; }
 .games h2 { font-size: 1.75rem; margin-bottom: .5rem; }

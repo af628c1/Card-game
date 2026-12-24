@@ -81,13 +81,16 @@ export function botToPlay(state) {
   return player?.bot ? player.id : null;
 }
 
+/** Whether someone could sit in this seat: an absent player's, unless they left for good. */
+export const claimable = (player, connected) => !!player && !player.bot && !player.quit && !connected.has(player.id);
+
 /**
- * Take an absent player's seat, e.g. after switching from phone to laptop. This is
- * also how someone who left, or was removed, gets back in.
+ * Take an absent player's seat. This is how someone the host removed gets back in, and,
+ * once the host agrees (see worker.js), how someone carries on from a new device.
  */
 export function claim(state, playerId, token, connected, random = Math.random) {
   const player = find(state, playerId);
-  check(player && !player.bot, 'That seat is gone.');
+  check(player && !player.bot && !player.quit, 'That seat is gone.');
   check(!connected.has(playerId), `${player.name} is already connected.`);
   player.token = token;
   if (!present(player)) comeBack(state, player, random);
@@ -272,7 +275,8 @@ export function winners(state) {
   return active(state).filter((p) => p.total === low).map((p) => p.id);
 }
 
-function remove(state, playerId) {
+/** Someone the host removed can come back. Someone who quit can't. */
+function remove(state, playerId, quit = false) {
   const player = find(state, playerId);
   check(player && present(player), 'That player has already left.');
   if (state.phase === 'lobby') {
@@ -281,19 +285,28 @@ function remove(state, playerId) {
     return;
   }
   log(state, 'left', playerId);
+  player.quit = quit;
   if (player.back) {
     player.back = false;
     return;
   }
-  player.gone = true; // Their cards stay put in case they come back this round.
+  player.gone = true;
   if (active(state).length < MIN_PLAYERS || !people(state).length) {
     if (state.phase !== 'gameOver') state.stopped = { phase: state.phase, turn: state.turn, step: state.step };
+    const possible = state.players.filter((p) => !p.gone || (!p.bot && !p.quit));
+    if (possible.length < MIN_PLAYERS || possible.every((p) => p.bot)) state.stopped = null; // over for good
     state.phase = 'gameOver';
     state.turn = null;
     state.step = null;
     return;
   }
   if (state.phase !== 'playing') return;
+  if (quit) {
+    // Their cards go to the bottom of the discard pile, back in play at the next reshuffle.
+    state.discard.unshift(...(state.hands[playerId] ?? []));
+    state.hands[playerId] = [];
+    if (state.turn === playerId) state.drawn = null;
+  }
   state.lastTurns = state.lastTurns.filter((id) => id !== playerId);
   if (state.turn === playerId) skipTurn(state);
 }
@@ -371,7 +384,7 @@ export function act(state, playerId, action, { connected, random = Math.random }
       remove(state, action.playerId);
       break;
     case 'leave':
-      remove(state, playerId);
+      remove(state, playerId, true);
       break;
     default:
       throw new GameError('Unknown action.');
@@ -426,7 +439,7 @@ export function viewFor(state, playerId, connected) {
 
 /** What someone's list of games says about this one. Only people who have played in it get details. */
 export function summaryFor(state, token) {
-  const seats = state.players.filter((p) => p.token === token);
+  const seats = state.players.filter((p) => p.token === token && !p.quit);
   const me = seats.find(present) ?? seats[0];
   const summary = { code: state.code, phase: state.phase, you: me?.id ?? null };
   if (!me) return summary;

@@ -3,7 +3,9 @@
 
 import { DurableObject } from 'cloudflare:workers';
 import { chooseMove } from './bot.js';
-import { act, botToPlay, claim, createGame, GameError, join, present, summaryFor, viewFor } from './game.js';
+import {
+  act, botToPlay, claim, claimable, createGame, GameError, hostOf, join, present, summaryFor, viewFor,
+} from './game.js';
 
 const CODE_LETTERS = 'BCDFGHJKLMNPQRSTVWXZ'; // no vowels, so no accidental words
 const KEEP_DAYS = 30;
@@ -125,11 +127,35 @@ export class Room extends DurableObject {
     );
   }
 
+  /** People waiting for the host to let them into someone's seat from a new device. */
+  asking(except) {
+    return this.ctx.getWebSockets()
+      .filter((ws) => ws !== except && ws.readyState === WebSocket.OPEN)
+      .map((ws) => ({ ws, ...ws.deserializeAttachment()?.ask }))
+      .filter(({ id }) => id);
+  }
+
+  stopAsking(ws, type) {
+    ws.serializeAttachment({ playerId: null, since: Date.now() });
+    send(ws, { type });
+  }
+
   broadcast(except) {
     const connected = this.connected(except);
+    const host = this.game && hostOf(this.game, connected);
+    const seat = (id) => this.game?.players.find((p) => p.id === id);
+    const asks = [];
+    for (const { ws, id, seat: wanted } of this.asking(except)) {
+      const { name } = seat(wanted) ?? {};
+      if (!claimable(seat(wanted), connected) || this.game.phase === 'lobby') this.stopAsking(ws, 'refused');
+      else {
+        asks.push({ id, name });
+        send(ws, { type: 'asking', name, host: connected.has(host) ? seat(host).name : null });
+      }
+    }
     for (const { ws, playerId } of this.sockets(except)) {
       const seated = this.game?.players.some((p) => p.id === playerId && present(p));
-      if (seated) send(ws, { type: 'state', view: viewFor(this.game, playerId, connected) });
+      if (seated) send(ws, { type: 'state', view: { ...viewFor(this.game, playerId, connected), asks: playerId === host ? asks : [] } });
       else {
         ws.serializeAttachment({ playerId: null, since: Date.now() });
         send(ws, { type: 'removed' });
@@ -172,6 +198,7 @@ export class Room extends DurableObject {
       if (message.type === 'hello') return await this.hello(ws, message);
       const { playerId } = ws.deserializeAttachment() ?? {};
       if (!playerId) return send(ws, { type: 'error', message: 'Join the room first.' });
+      if (message.type === 'answer') return await this.answer(playerId, message);
       if (message.type === 'act') {
         act(this.game, playerId, message.action, { connected: this.connected(), random });
         await this.save();
@@ -185,16 +212,26 @@ export class Room extends DurableObject {
 
   /**
    * First message on every connection. The token is a secret the browser made up
-   * and keeps, so refreshing or reconnecting puts a player back in their seat.
+   * and keeps, so refreshing or reconnecting puts a player back in their seat. Without
+   * it, taking a seat needs the host's say-so: a room code alone must never show
+   * anyone another player's cards.
    */
   async hello(ws, { token, name, seat }) {
     if (typeof token !== 'string' || token.length < 16) return;
     const { game } = this;
     let player = game.players.find((p) => p.token === token && present(p));
-    if (!player && seat) player = claim(game, seat, token, this.connected(), random);
+    if (!player && seat) {
+      const connected = this.connected();
+      const wanted = game.players.find((p) => p.id === seat);
+      if (wanted?.token === token) player = claim(game, seat, token, connected, random);
+      else if (game.phase !== 'lobby' && claimable(wanted, connected)) {
+        ws.serializeAttachment({ playerId: null, since: Date.now(), ask: { id: crypto.randomUUID().slice(0, 8), seat, token } });
+        return this.broadcast();
+      }
+    }
     if (!player && game.phase !== 'lobby') {
       const connected = this.connected();
-      const seats = game.players.filter((p) => !p.bot && !connected.has(p.id));
+      const seats = game.players.filter((p) => claimable(p, connected));
       return send(ws, { type: 'started', seats: seats.map((p) => ({ id: p.id, name: p.name, yours: p.token === token })) });
     }
     if (!player) {
@@ -205,6 +242,20 @@ export class Room extends DurableObject {
     }
     ws.serializeAttachment({ playerId: player.id, since: Date.now() });
     await this.save();
+    this.broadcast();
+  }
+
+  /** The host's answer to someone asking for a seat. */
+  async answer(playerId, { id, yes }) {
+    const connected = this.connected();
+    if (playerId !== hostOf(this.game, connected)) throw new GameError('Only the host can do that.');
+    const ask = this.asking().find((a) => a.id === id);
+    if (!ask) return this.broadcast(); // They gave up waiting.
+    if (yes) {
+      const player = claim(this.game, ask.seat, ask.token, connected, random);
+      ask.ws.serializeAttachment({ playerId: player.id, since: Date.now() });
+      await this.save();
+    } else this.stopAsking(ask.ws, 'refused');
     this.broadcast();
   }
 
