@@ -26,6 +26,7 @@ You get an address like `wild-court.<your-name>.workers.dev` to share.
 
 - Games are saved after every move, so you can close the page and come back days later. A room is deleted after 30 days without play.
 - If someone drops out, the host can play their turn or remove them (tap their name). Someone switching devices can open the link and take their seat back.
+- Everyone picks their own colors (Sky, Meadow or Lilac) on their first visit. The gear at the top right changes them later, and each browser remembers its own.
 - The hand helper finds your best sets and tells you when you can go out. The host can turn it off before the game starts for a harder game.
 
 ## Where things are
@@ -37,6 +38,7 @@ You get an address like `wild-court.<your-name>.workers.dev` to share.
 | `src/bot.js` | How computer players choose their moves. |
 | `src/worker.js` | Rooms, connections, saving. |
 | `public/app.js`, `views.js`, `hand.js`, `style.css` | What you see and touch. |
+| `public/settings.js` | Each player's own settings. Color schemes are at the top of `style.css`. |
 
 Run the tests with `npm test`.
 
