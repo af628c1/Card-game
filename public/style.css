@@ -183,7 +183,7 @@ small { font-size: .82em; font-weight: 400; color: var(--text-dim); }
   from { transform: translateX(calc(var(--sway) * -1)); rotate: calc(var(--tilt) - 50deg); }
   to { transform: translateX(var(--sway)); rotate: calc(var(--tilt) + 50deg); }
 }
-/* Suns sail across instead, the right way up */
+/* Suns and popsicles sail across instead, the right way up */
 [data-theme='summer'] #season i { rotate: none; animation-name: waft, bob; animation-delay: calc(var(--time) * var(--x) * -1), calc(var(--swing) * var(--y) * -9); }
 @keyframes waft { from { translate: -10vw calc(var(--down) + 8vh); } to { translate: 110vw calc(var(--down) - 8vh); } }
 @keyframes bob { from { transform: translateY(calc(var(--sway) * -.6)); rotate: -13deg; } to { transform: translateY(calc(var(--sway) * .6)); rotate: 13deg; } }

@@ -1,10 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { sample } from '../public/season.js';
+import { DRIFTS } from '../public/season.js';
 import { DECKS, THEMES } from '../public/settings.js';
 
 const css = readFileSync(new URL('../public/style.css', import.meta.url), 'utf8');
+const page = readFileSync(new URL('../public/index.html', import.meta.url), 'utf8');
 const colors = (block) => Object.fromEntries([...block.matchAll(/--([\w-]+): (#[0-9a-f]{6});/g)].map((m) => m.slice(1)));
 const shared = colors(css.match(/:root \{([^}]*)\}/)[1]);
 const schemes = Object.fromEntries(
@@ -30,9 +31,9 @@ test('every color scheme is defined in full', () => {
   assert.ok(names.length > 10);
   const bits = ['bit-1', 'bit-2', 'bit-3']; // for the ones with something drifting by
   for (const [name, scheme] of Object.entries(schemes)) {
-    assert.deepEqual(Object.keys(scheme).sort(), sample(name) ? [...names, ...bits].sort() : names, name);
+    assert.deepEqual(Object.keys(scheme).sort(), name in DRIFTS ? [...names, ...bits].sort() : names, name);
   }
-  assert.deepEqual(Object.keys(THEMES).filter(sample), ['spring', 'summer', 'fall', 'winter']);
+  assert.deepEqual(Object.keys(DRIFTS).filter((name) => !(name in THEMES)), []);
 });
 
 test('text and outlines are easy to see in every color scheme', () => {
@@ -46,10 +47,12 @@ test('text and outlines are easy to see in every color scheme', () => {
     const c = { ...shared, ...scheme };
     for (const [a, b] of text) assert.ok(contrast(c[a], c[b]) >= 4.5, `${name}: ${a} on ${b} is ${contrast(c[a], c[b]).toFixed(2)}`);
     for (const [a, b] of outlines) assert.ok(contrast(c[a], c[b]) >= 3, `${name}: ${a} on ${b}`);
-    // Whatever drifts by goes behind the words on the table.
-    for (const bit of Object.keys(scheme).filter((key) => key.startsWith('bit-'))) {
-      assert.ok(contrast(c.text, c[bit]) >= 4.5, `${name}: text over ${bit}`);
-      assert.ok(contrast(c['text-dim'], c[bit]) >= 3, `${name}: dim text over ${bit}`);
+    // Whatever drifts by goes behind the words on the table. Some of it has colors of its own, like a popsicle.
+    const own = (DRIFTS[name] ?? []).flatMap((picture) =>
+      page.match(new RegExp(`<symbol id="s-${picture}".*?</symbol>`, 's'))[0].match(/#[0-9a-f]{6}/g) ?? []);
+    for (const color of [c['bit-1'], c['bit-2'], c['bit-3'], ...own].filter(Boolean)) {
+      assert.ok(contrast(c.text, color) >= 4.5, `${name}: text over ${color}`);
+      assert.ok(contrast(c['text-dim'], color) >= 3, `${name}: dim text over ${color}`);
     }
   }
 });
