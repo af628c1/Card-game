@@ -31,7 +31,8 @@ test('every color scheme is defined in full', () => {
 test('text and outlines are easy to see in every color scheme', () => {
   const text = [
     ['text', 'table-2'], ['text', 'tray'], ['text', 'accent'], ['text-dim', 'table-2'], ['text-dim', 'tray'], ['text-dim', 'paper'],
-    ['mark-text', 'table-2'], ['mark-text', 'tray'], ['good', 'tray'], ['danger', 'paper'], ['danger', 'tray'],
+    ['mark-text', 'table-2'], ['mark-text', 'tray'], ['good', 'tray'], ['danger', 'paper'], ['danger', 'tray'], ['danger', 'table-2'],
+    ['paper', 'mark'], ['text', 'wild'], ['text', 'wild-edge'],
   ];
   const outlines = [['mark', 'tray'], ['mark', 'table-2'], ['mark', 'paper']];
   for (const [name, scheme] of Object.entries(schemes)) {

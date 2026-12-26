@@ -1,11 +1,11 @@
 // Builds the HTML for each screen from the server's view and local UI state.
 
 import {
-  FIRST_ROUND, LAST_ROUND, MAX_PLAYERS, bestDiscard, cardName, isBook, isMeld, isRun, isWild, parse,
+  FIRST_ROUND, LAST_ROUND, MAX_PLAYERS, TIMER, bestDiscard, cardName, isBook, isMeld, isRun, isWild, parse,
   rankLabel, rankPlural,
 } from './rules.js';
 import { Hand } from './hand.js';
-import { settings, THEMES } from './settings.js';
+import { canBuzz, settings, THEMES } from './settings.js';
 
 export const esc = (text) =>
   String(text).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
@@ -82,10 +82,12 @@ const DAY = 24 * 60 * 60 * 1000;
 /** The games this browser has played in, with a way back into each. */
 export function gamesList(games, all) {
   const over = ({ info }) => info?.phase === 'gameOver' && !info.stopped;
-  const live = ({ info }) => !info || (!over({ info }) && info.you && !info.left);
+  const live = ({ info }) => !info || (!over({ info }) && !info.left);
   const rows = games
+    // Someone else's game now: it started again without us.
+    .filter(({ info }) => !info || info.you || info.phase === 'lobby')
     // Finished games stay for a day, for another round with the same people.
-    .filter((g) => !over(g) || (!g.info.left && g.info.you && Date.now() - g.at < DAY))
+    .filter((g) => !over(g) || (!g.info.left && Date.now() - g.at < DAY))
     .sort((a, b) => live(b) - live(a));
   const shown = all ? rows : rows.slice(0, SHOWN);
   return `
@@ -102,7 +104,6 @@ function gameRow({ code, info, failed }) {
   let state;
   if (!info) state = failed ? 'Can’t check on this one right now' : 'Checking…';
   else if (phase === 'lobby') state = 'Not started yet';
-  else if (!info.you) state = 'Your seat was taken on another device';
   else if (info.left) state = `${where()}Your seat is saved`;
   else if (info.stopped) state = `${where()}Paused, not enough players`;
   else if (phase === 'gameOver') state = 'Finished';
@@ -135,51 +136,23 @@ export function inviteView({ code, name, error, players, pickTheme }) {
   </main>`;
 }
 
+/** The game started without us, or the host removed us and we can sit back down. */
 export function startedView({ code, seats }) {
-  const mine = seats.find((s) => s.yours);
-  const rest = seats.filter((s) => s !== mine);
+  const [mine] = seats;
   return `
   <main class="home">
     ${gear('corner')}
     ${codeCards(code)}
     <h1>${mine ? 'Welcome back' : 'Already dealt'}</h1>
-    <p class="lede">${mine
-      ? 'Your seat is saved.'
-      : seats.length
-        ? 'This game is under way. If one of these seats is yours, ask to be let back in.'
-        : 'This game is under way and every seat is taken. You can join when it finishes.'}</p>
+    <p class="lede">${mine ? 'Your seat is saved.' : 'This game has started. You can join when it finishes.'}</p>
     <div class="panel stack">
-      ${mine ? `<button class="btn primary" data-do="claim" data-id="${mine.id}">Rejoin as ${esc(mine.name)}</button>` : ''}
-      ${rest.map((s) => `<button class="btn" data-do="claim" data-id="${s.id}">I’m ${esc(s.name)}</button>`).join('')}
-      <button class="btn ${seats.length ? 'quiet' : 'primary'}" data-do="retry">Check again</button>
+      ${mine
+        ? `<button class="btn primary" data-do="rejoin" data-id="${mine.id}">Rejoin as ${esc(mine.name)}</button>`
+        : `<button class="btn primary" data-do="retry">Check again</button>
+          <p class="saved">Already playing? Open the game in the browser you joined with. Nobody can get into your seat from anywhere else.</p>`}
     </div>
     <p class="links"><button class="link" data-do="home">Main menu</button></p>
   </main>`;
-}
-
-/** Waiting for the host to let us into a seat from this device. */
-export function askingView({ code, name, host }) {
-  return `
-  <main class="home">
-    ${gear('corner')}
-    ${codeCards(code)}
-    <h1>One moment</h1>
-    <p class="lede" role="status">${host
-      ? `Asking ${esc(host)} to let you in as ${esc(name)}.`
-      : `Someone in the game has to let you in as ${esc(name)}, and nobody is there right now. Keep this page open, or try again when they are.`}</p>
-    <p class="links"><button class="link" data-do="notMe">Cancel</button></p>
-  </main>`;
-}
-
-/** Shown to the host when someone asks for a seat. */
-export function askBanner(asks = []) {
-  const [ask] = asks;
-  return ask ? `
-  <aside class="ask" role="alert">
-    <p><b>Someone on a new device says they’re ${esc(ask.name)}.</b> They’ll see ${esc(ask.name)}’s cards, so check it’s really them.</p>
-    <button class="btn small primary" data-do="answer" data-id="${ask.id}" data-yes="1">Let them in</button>
-    <button class="btn small" data-do="answer" data-id="${ask.id}">No</button>
-  </aside>` : '';
 }
 
 function codeCards(code) {
@@ -192,7 +165,8 @@ export function listNames(names) {
   return names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`;
 }
 
-export function lobbyView(view) {
+/** `limit` is the turn limit the host has just picked, if the room doesn't have it yet. */
+export function lobbyView(view, limit = view.options.timer) {
   const host = view.host === view.you;
   const hostName = view.players.find((p) => p.id === view.host)?.name;
   const enough = view.players.length >= 2;
@@ -215,6 +189,7 @@ export function lobbyView(view) {
         <input type="checkbox" data-change="helper" ${view.options.helper ? 'checked' : ''} ${host ? '' : 'disabled'}>
         <span><b>Hand helper</b> Finds your best sets and tells you when you can go out.</span>
       </label>
+      ${turnTimer(limit, host)}
       ${host
         ? `<button class="btn primary" data-do="act" data-type="start" ${enough ? '' : 'disabled'}>${enough ? 'Deal the first hand' : 'You need one more player'}</button>`
         : `<p class="wait">Waiting for ${esc(hostName)} to deal.</p>`}
@@ -224,6 +199,30 @@ export function lobbyView(view) {
       <button class="link" data-do="act" data-type="leave">Leave room</button>
     </p>
   </main>`;
+}
+
+function turnTimer(seconds, host) {
+  const time = `<span>Time for each turn <output>${timeName(seconds)}</output></span>`;
+  return `
+  <div class="timer">
+    <label class="switch">
+      <input type="checkbox" data-change="timerOn" ${seconds ? 'checked' : ''} ${host ? '' : 'disabled'}>
+      <span><b>Turn timer</b> If someone runs out of time, the computer plays that turn.</span>
+    </label>
+    ${!seconds ? '' : host ? `
+    <label class="limit">
+      ${time}
+      <input type="range" data-change="timer" min="${TIMER.min}" max="${TIMER.max}" step="${TIMER.step}" value="${seconds}"
+        aria-valuetext="${timeName(seconds)}" style="--at:${(seconds - TIMER.min) / (TIMER.max - TIMER.min)}">
+    </label>` : `<p class="limit">${time}</p>`}
+  </div>`;
+}
+
+export function timeName(seconds) {
+  const minutes = Math.floor(seconds / 60);
+  const rest = seconds % 60;
+  if (!minutes) return plural(rest, 'second');
+  return rest ? `${minutes} min ${rest} sec` : plural(minutes, 'minute');
 }
 
 /* ---------- The table ---------- */
@@ -257,7 +256,7 @@ export function tableView(view, hand, ui) {
 function topBar(view) {
   return `
   <header class="bar">
-    <h1><span>${roundTitle(view.round)}</span> ${rankPlural(view.round)} are wild</h1>
+    <h1><span>${roundTitle(view.round)}${view.outBy ? ' · Last turns' : ''}</span> ${rankPlural(view.round)} are wild</h1>
     <button class="btn small" data-do="sheet" data-sheet="scores">Scores</button>
     ${gear()}
   </header>`;
@@ -270,11 +269,12 @@ function playersStrip(view) {
   const mine = view.players.findIndex((p) => p.id === view.you);
   const others = [...view.players.slice(mine + 1), ...view.players.slice(0, mine)].filter(here);
   return `<ol class="players">${others.map((p) => {
-    const note = p.back ? 'Next round' : p.id === view.outBy ? 'Out!' : p.laid ? `+${p.laid.points}` : plural(p.cards, 'card');
-    return `<li><button class="player ${p.id === view.turn ? 'turn' : ''} ${p.connected ? '' : 'away'}" data-do="sheet" data-sheet="player" data-id="${p.id}"
+    const out = p.id === view.outBy;
+    const note = out ? 'Out!' : !p.connected ? 'Away' : p.back ? 'Next round' : p.laid ? `+${p.laid.points}` : plural(p.cards, 'card');
+    return `<li><button class="player ${out ? 'out' : ''} ${p.id === view.turn ? 'turn' : ''} ${p.connected ? '' : 'away'}" data-do="sheet" data-sheet="player" data-id="${p.id}"
         ${p.id === view.turn ? 'aria-current="true"' : ''}>
       <b>${esc(p.name)}</b>
-      <span>${p.connected ? note : 'Away'}</span>
+      <span>${note}</span>
       <span class="total" aria-label="${p.total} points in total">${p.total}</span>
     </button></li>`;
   }).join('')}</ol>`;
@@ -283,12 +283,11 @@ function playersStrip(view) {
 function status(view) {
   const name = (id) => esc(view.players.find((p) => p.id === id)?.name ?? 'Someone');
   const who = (id) => (id === view.you ? 'You' : name(id));
-  const lastTurn = view.outBy && view.outBy !== view.you;
   let line;
   if (view.turn === view.you) {
     line = view.step === 'draw'
-      ? (lastTurn ? `${name(view.outBy)} went out. This is your last turn: draw a card.` : 'Your turn. Draw a card.')
-      : (lastTurn ? 'Last turn: group what you can, then pick a discard.' : 'Pick a card to discard.');
+      ? `Your ${view.outBy ? 'last ' : ''}turn. Draw a card.`
+      : (view.outBy ? 'Last turn: group what you can, then pick a discard.' : 'Pick a card to discard.');
   } else {
     line = `${name(view.turn)}’s ${view.outBy ? 'last ' : ''}turn`;
   }
@@ -317,10 +316,18 @@ function status(view) {
   const did = recent.filter((e) => words[e.what]).map((e) => words[e.what](e));
   const notes = [];
   if (did.length) notes.push(`${who(actor)} ${did.length > 1 ? `${did.slice(0, -1).join(', ')} and ${did.at(-1)}` : did[0]}.`);
-  if (recent.some((e) => e.what === 'auto')) notes.push('(The host played that turn.)');
+  const auto = recent.find((e) => e.what === 'auto');
+  if (auto) notes.push(auto.late ? '(Time ran out, so the computer played.)' : '(The host played that turn.)');
   if (recent.some((e) => e.what === 'reshuffled')) notes.push('The discards were shuffled back into the deck.');
-  return `<div class="status"><p class="now">${line}</p><p class="last">${notes.join(' ')}</p></div>`;
+  return `
+  <div class="status">
+    <p class="now">${line}</p>
+    ${view.options.timer ? `<p class="clock" role="timer">${view.clock ? `${icon('clock')}<b></b><i></i>` : ''}</p>` : ''}
+    <p class="last">${notes.join(' ')}</p>
+  </div>`;
 }
+
+const wentOut = '<small class="badge">Went out!</small>';
 
 const setsRow = (laid, round) => `
   <div class="sets">
@@ -332,7 +339,7 @@ function laidOut(view) {
   const down = view.players.filter((p) => p.laid && !p.gone);
   if (!down.length) return '';
   return `<div class="laid">${down.map((p) => `
-    <div data-laid="${p.id}"><h3>${p.id === view.you ? 'You' : esc(p.name)} <small>${p.id === view.outBy ? 'went out' : `+${p.laid.points}`}</small></h3>
+    <div data-laid="${p.id}"><h3>${p.id === view.you ? 'You' : esc(p.name)} ${p.id === view.outBy ? wentOut : `<small>+${p.laid.points}</small>`}</h3>
       ${setsRow(p.laid, view.round)}</div>`).join('')}</div>`;
 }
 
@@ -380,8 +387,11 @@ const waitingView = '<section class="hand done"><p>Welcome back! You’ll get ca
 /** After your last turn: watch whoever is playing, or just wait. */
 function doneView(view, me) {
   const { watch, round } = view;
-  const result = `You’re done for this round. ${me.id === view.outBy ? 'You went out!' : `You scored ${me.laid.points}.`}`;
-  const name = watch && esc(view.players.find((p) => p.id === watch.id).name);
+  const result = me.id === view.outBy
+    ? '<b class="badge">You went out!</b> You’re done for this round.'
+    : `You’re done for this round. You scored ${me.laid.points}.`;
+  const player = watch && view.players.find((p) => p.id === watch.id);
+  const name = player && esc(player.name);
   if (!watch || !settings.watch) {
     return `
     <section class="hand done">
@@ -389,11 +399,8 @@ function doneView(view, me) {
       ${watch ? `<button class="btn" data-do="watch">Watch ${name}’s turn</button>` : ''}
     </section>`;
   }
-  const hand = new Hand();
-  hand.sync('', watch.hand);
-  if (view.options.helper) hand.useBest(round);
-  else hand.sortLoose('rank', round);
-  const row = (cards) => cards.map((c) => cardHtml(c, round, c === watch.drawn ? 'fresh' : '')).join('');
+  const { groups, loose, picked = [] } = watch.layout ?? sortedOut(watch.hand, round, player.bot);
+  const row = (cards) => cards.map((c) => cardHtml(c, round, `${c === watch.drawn ? 'fresh' : ''} ${picked.includes(c) ? 'on' : ''}`)).join('');
   return `
   <section class="hand watching" data-watching="${watch.id}" aria-label="${name}’s hand">
     <div class="tools">
@@ -401,12 +408,21 @@ function doneView(view, me) {
       <button class="btn small" data-do="watch">Stop watching</button>
     </div>
     <div class="cards">
-      ${hand.groups.length ? `<div class="groups">${hand.groups.map((g) => `
-        <div class="group good"><div class="fan-row">${row(g)}</div><span class="label">${groupLabel(g, round)}</span></div>`).join('')}</div>` : ''}
-      <div class="loose">${row(hand.loose)}</div>
+      ${groups.length ? `<div class="groups">${groups.map((g) => `
+        <div class="group ${isMeld(g, round) ? 'good' : ''}"><div class="fan-row">${row(g)}</div><span class="label">${groupLabel(g, round)}</span></div>`).join('')}</div>` : ''}
+      <div class="loose">${row(loose)}</div>
     </div>
     <p class="hint">${result}</p>
   </section>`;
+}
+
+/** A hand nobody has arranged: a computer player's in the sets it has in mind, or anyone else's by number. */
+function sortedOut(cards, round, bot) {
+  const hand = new Hand();
+  hand.sync('', cards);
+  if (bot) hand.useBest(round);
+  else hand.sortLoose('rank', round);
+  return hand;
 }
 
 let nudgeCache = {};
@@ -490,7 +506,7 @@ export function resultsView(view) {
       ${host ? `<button class="btn ${stopped ? '' : 'primary'}" data-do="act" data-type="${next.type}">${next.label}</button>` : `<p class="wait">${next.wait}</p>`}
     </header>
     ${laid.length ? `<section class="reveal">${laid.map((p) => `
-      <div><h3>${name(p.id)} <small>${p.id === view.outBy ? 'went out' : `+${p.laid.points}`}</small></h3>${setsRow(p.laid, view.round)}</div>`).join('')}
+      <div><h3>${name(p.id)} ${p.id === view.outBy ? wentOut : `<small>+${p.laid.points}</small>`}</h3>${setsRow(p.laid, view.round)}</div>`).join('')}
     </section>` : ''}
     <section class="pad-wrap">${scorePad(view)}</section>
   </main>`;
@@ -535,6 +551,11 @@ function settingsSheet(open, view) {
       <input type="checkbox" data-change="animations" ${settings.animations ? 'checked' : ''}>
       <span><b>Animations</b> Cards shuffle, deal and move around the table.</span>
     </label>
+    ${canBuzz ? `
+    <label class="switch">
+      <input type="checkbox" data-change="buzz" ${settings.buzz ? 'checked' : ''}>
+      <span><b>Buzz</b> Your phone buzzes when it’s your turn.</span>
+    </label>` : ''}
     <p class="saved">Saved on this device.</p>
     ${view ? `<h3>Room ${view.code}</h3>
     <div class="stack">
@@ -558,7 +579,7 @@ export function sheetView(open, view) {
     const host = view.host === view.you;
     const sure = confirming(open, 'remove');
     return sheet(esc(p.name), `
-      <p>${p.bot ? 'Computer player. ' : ''}${plural(p.total, 'point')} so far${view.dealer === p.id ? ', dealt this round' : ''}. ${p.connected ? '' : 'They’re away right now, and their seat is saved.'}</p>
+      <p>${p.id === view.outBy ? `${wentOut} ` : ''}${p.bot ? 'Computer player. ' : ''}${plural(p.total, 'point')} so far${view.dealer === p.id ? ', dealt this round' : ''}. ${p.connected ? '' : 'They’re away right now, and their seat is saved.'}</p>
       ${p.laid ? setsRow(p.laid, view.round) : ''}
       ${host ? `<div class="stack">
         ${view.turn === p.id && !p.bot ? `<button class="btn" data-do="act" data-type="autoPlay" data-id="${p.id}">Play this turn for ${esc(p.name)}</button>` : ''}

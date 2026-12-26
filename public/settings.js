@@ -1,6 +1,7 @@
 // A player's own preferences, remembered by their browser. To add one, give it a
 // default here and a control in settingsSheet (views.js).
 
+import { TIMER } from './rules.js';
 import { store } from './store.js';
 
 /** Color schemes, defined in style.css. */
@@ -11,12 +12,18 @@ const DEFAULTS = {
   // Off to begin with for anyone who has asked their device for less motion.
   animations: !globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches,
   watch: true, // Watch the others finish the round once you're done.
+  buzz: true, // When it's your turn, on phones that can.
+  timer: TIMER.usual, // The turn limit this player last chose for a room, in seconds.
 };
+
+/** iPhones don't let web pages buzz, and computers say they can but don't. */
+export const canBuzz = !!globalThis.navigator?.vibrate && !!globalThis.matchMedia?.('(pointer: coarse)').matches;
 
 function load() {
   try {
     const saved = JSON.parse(store.get('settings')) ?? {};
     if (!Object.hasOwn(THEMES, saved.theme)) delete saved.theme;
+    if (!(saved.timer >= TIMER.min && saved.timer <= TIMER.max)) delete saved.timer;
     return saved;
   } catch {
     return {};
@@ -38,6 +45,7 @@ export function changeSetting(name, value) {
 export function applySettings() {
   const root = document.documentElement;
   root.dataset.theme = settings.theme;
+  root.toggleAttribute('data-still', !settings.animations);
   // Phones tint the bar around the page to match.
   const color = getComputedStyle(root).getPropertyValue('--table').trim();
   if (color) document.querySelector('meta[name="theme-color"]').content = color;

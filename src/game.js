@@ -2,8 +2,8 @@
 // Nothing here knows about networking. The server calls these and saves the state.
 
 import {
-  FIRST_ROUND, LAST_ROUND, MAX_PLAYERS, MIN_PLAYERS,
-  arrange, bestDiscard, handPoints, isMeld, newDeck, orderMeld,
+  FIRST_ROUND, LAST_ROUND, MAX_PLAYERS, MIN_PLAYERS, TIMER,
+  arrange, bestDiscard, handPoints, isMeld, newDeck, orderMeld, ownDiscard,
 } from '../public/rules.js';
 
 /** A move that isn't allowed. The message is shown to the player. */
@@ -11,6 +11,9 @@ export class GameError extends Error {}
 
 // One per seat, so there are enough even when people have picked some of the same names.
 const BOT_NAMES = ['Duchess', 'Jester', 'Baron', 'Minstrel', 'Countess', 'Squire', 'Falconer'];
+
+const GRACE = 1000; // ms after a clock reads 0:00 before the turn is taken away, for slow connections
+const DEALING = 4000; // ms more for the first turn, while the cards are still being dealt
 
 const check = (ok, message) => {
   if (!ok) throw new GameError(message);
@@ -20,19 +23,22 @@ export function createGame(code) {
   return {
     code,
     phase: 'lobby', // lobby | playing | roundEnd | gameOver
-    options: { helper: true },
+    options: { helper: true, timer: 0 }, // timer: seconds for each turn, or 0 for no limit
     game: 0,
     players: [],
     round: 0,
     dealer: null,
     turn: null,
     step: null, // draw | discard
+    turnCount: 0, // turns begun in this room, to tell one from the next
+    clock: null, // { turn, ends }: when the turn with that number runs out of time
     outBy: null,
     lastTurns: [], // who still gets a final turn after someone goes out
     deck: [],
     discard: [],
     hands: {},
     drawn: null,
+    layouts: {}, // player id -> { groups, loose, picked }: how they have their cards arranged
     laid: {}, // player id -> { melds, dead, points }
     log: [],
     logSeq: 0,
@@ -48,7 +54,8 @@ const people = (state) => active(state).filter((p) => !p.bot);
 
 /** The first person to join runs the room, or the next one along while they're away. */
 export function hostOf(state, connected) {
-  const players = people(state);
+  const waiting = state.players.filter((p) => !p.bot && p.back);
+  const players = [...people(state), ...waiting];
   return (players.find((p) => connected.has(p.id)) ?? players[0])?.id ?? null;
 }
 
@@ -81,18 +88,20 @@ export function botToPlay(state) {
   return player?.bot ? player.id : null;
 }
 
-/** Whether someone could sit in this seat: an absent player's, unless they left for good. */
-export const claimable = (player, connected) => !!player && !player.bot && !player.quit && !connected.has(player.id);
-
 /**
- * Take an absent player's seat. This is how someone the host removed gets back in, and,
- * once the host agrees (see worker.js), how someone carries on from a new device.
+ * The seat that belongs to a browser, even if the host removed them from it, but not if
+ * they left for good. Its secret token is the only way into a seat: a room code or a
+ * player's name must never be enough, or people could play as each other.
  */
-export function claim(state, playerId, token, connected, random = Math.random) {
-  const player = find(state, playerId);
-  check(player && !player.bot && !player.quit, 'That seat is gone.');
-  check(!connected.has(playerId), `${player.name} is already connected.`);
-  player.token = token;
+export function seatOf(state, token) {
+  const seats = state.players.filter((p) => !p.bot && !p.quit && p.token === token);
+  return seats.find(present) ?? seats[0] ?? null;
+}
+
+/** Someone the host removed gets back into their own seat. */
+export function rejoin(state, token, random = Math.random) {
+  const player = seatOf(state, token);
+  check(player, 'You don’t have a seat in this game.');
   if (!present(player)) comeBack(state, player, random);
   return player;
 }
@@ -100,7 +109,7 @@ export function claim(state, playerId, token, connected, random = Math.random) {
 /** Pick up the same hand if that round is still going, or else wait for the next deal. */
 function comeBack(state, player, random) {
   const { id } = player;
-  const phase = state.stopped?.phase ?? state.phase;
+  const { phase } = state.stopped ?? state;
   if (phase === 'roundEnd' || (phase === 'playing' && (state.hands[id]?.length || state.laid[id]))) {
     sitDown(state, player);
     if (phase === 'playing' && state.outBy && !state.laid[id] && !state.lastTurns.includes(id)) state.lastTurns.push(id);
@@ -108,7 +117,7 @@ function comeBack(state, player, random) {
     player.back = true;
   }
   log(state, 'back', id);
-  if (state.stopped) resume(state, random);
+  carryOn(state, random);
 }
 
 /** A round someone missed counts as that round's highest score, so leaving never pays. */
@@ -123,17 +132,25 @@ function sitDown(state, player) {
   });
 }
 
-/** Carry on with a game that stopped for lack of players, if there are enough again. */
-function resume(state, random) {
-  if (active(state).length >= MIN_PLAYERS && people(state).length) {
-    Object.assign(state, state.stopped, { stopped: null });
-    state.lastTurns = state.lastTurns.filter((id) => !find(state, id).gone);
-    if (state.phase === 'playing' && find(state, state.turn).gone) skipTurn(state);
-  } else if (state.players.filter(present).length >= MIN_PLAYERS) {
-    // Someone here has no cards for this round, so deal it again.
-    state.stopped = null;
-    deal(state, random);
-  }
+const canPlay = (players) => players.length >= MIN_PLAYERS && players.some((p) => !p.bot);
+
+/** After someone leaves or comes back: play on if there are enough players here, or stop until there are. */
+function carryOn(state, random) {
+  if (!canPlay(state.players.filter(present))) return stop(state);
+  if (state.stopped) Object.assign(state, state.stopped, { stopped: null });
+  if (state.phase !== 'playing') return;
+  state.lastTurns = state.lastTurns.filter((id) => !find(state, id).gone);
+  // Too few have cards, but others are waiting for some: deal this round again. Once
+  // someone has gone out it is as good as over, so it is finished and scored instead.
+  if (!state.outBy && !canPlay(active(state))) deal(state, random);
+  else if (find(state, state.turn).gone) skipTurn(state);
+}
+
+/** Not enough players here. The game can still pick up from this point if people could come back. */
+function stop(state) {
+  if (state.phase !== 'gameOver') state.stopped = { phase: state.phase, turn: state.turn, step: state.step };
+  if (!canPlay(state.players.filter((p) => present(p) || (!p.bot && !p.quit)))) state.stopped = null;
+  Object.assign(state, { phase: 'gameOver', turn: null, step: null });
 }
 
 function log(state, what, who, extra = {}) {
@@ -159,20 +176,31 @@ function leftOf(state, id) {
   return null;
 }
 
-function deal(state, random) {
+/** Everyone who is back and waiting gets dealt in. */
+function seatWaiting(state) {
   for (const p of state.players) if (p.back) sitDown(state, p);
+}
+
+function deal(state, random) {
+  seatWaiting(state);
   state.deck = shuffle(newDeck(), random);
   state.hands = {};
   for (const p of active(state)) state.hands[p.id] = state.deck.splice(0, state.round);
   state.discard = [state.deck.pop()];
   state.laid = {};
+  state.layouts = {};
   state.outBy = null;
   state.lastTurns = [];
   state.drawn = null;
-  state.turn = leftOf(state, state.dealer);
-  state.step = 'draw';
   state.phase = 'playing';
+  startTurn(state, leftOf(state, state.dealer));
   log(state, 'dealt', state.dealer);
+}
+
+function startTurn(state, id) {
+  state.turn = id;
+  state.step = 'draw';
+  state.turnCount = (state.turnCount ?? 0) + 1;
 }
 
 function draw(state, from, random) {
@@ -237,9 +265,8 @@ function discard(state, { card, melds = [], goOut = false }) {
 }
 
 function passTurn(state) {
-  state.step = 'draw';
-  if (!state.outBy) state.turn = leftOf(state, state.turn);
-  else if (state.lastTurns.length) state.turn = state.lastTurns[0];
+  const next = state.outBy ? state.lastTurns[0] : leftOf(state, state.turn);
+  if (next) startTurn(state, next);
   else endRound(state);
 }
 
@@ -276,7 +303,7 @@ export function winners(state) {
 }
 
 /** Someone the host removed can come back. Someone who quit can't. */
-function remove(state, playerId, quit = false) {
+function remove(state, playerId, random, quit = false) {
   const player = find(state, playerId);
   check(player && present(player), 'That player has already left.');
   if (state.phase === 'lobby') {
@@ -285,45 +312,86 @@ function remove(state, playerId, quit = false) {
     return;
   }
   log(state, 'left', playerId);
-  player.quit = quit;
-  if (player.back) {
-    player.back = false;
-    return;
-  }
-  player.gone = true;
-  if (active(state).length < MIN_PLAYERS || !people(state).length) {
-    if (state.phase !== 'gameOver') state.stopped = { phase: state.phase, turn: state.turn, step: state.step };
-    const possible = state.players.filter((p) => !p.gone || (!p.bot && !p.quit));
-    if (possible.length < MIN_PLAYERS || possible.every((p) => p.bot)) state.stopped = null; // over for good
-    state.phase = 'gameOver';
-    state.turn = null;
-    state.step = null;
-    return;
-  }
-  if (state.phase !== 'playing') return;
-  if (quit) {
+  Object.assign(player, { gone: true, back: false, quit });
+  const { phase, turn } = state.stopped ?? state;
+  if (quit && phase === 'playing') {
     // Their cards go to the bottom of the discard pile, back in play at the next reshuffle.
     state.discard.unshift(...(state.hands[playerId] ?? []));
     state.hands[playerId] = [];
-    if (state.turn === playerId) state.drawn = null;
+    if (turn === playerId) state.drawn = null;
   }
-  state.lastTurns = state.lastTurns.filter((id) => id !== playerId);
-  if (state.turn === playerId) skipTurn(state);
+  carryOn(state, random);
 }
 
 /** Play the current turn for someone who has wandered off. */
 function autoPlay(state, playerId, random) {
   check(state.phase === 'playing' && state.turn === playerId, 'It isn’t their turn.');
   log(state, 'auto', playerId);
+  playTurn(state, random, bestDiscard);
+}
+
+/**
+ * The turn timer ran out. With the hand helper off, the player gets only the sets they
+ * have made, so that letting the clock run down is never a way to have them found.
+ */
+export function timeUp(state, random = Math.random) {
+  const { turn, options } = state;
+  log(state, 'auto', turn, { late: true });
+  const own = (cards, round, how) => ownDiscard(cards, layoutOf(state, turn)?.groups ?? [], round, how);
+  playTurn(state, random, options.helper ? bestDiscard : own);
+}
+
+function playTurn(state, random, choose) {
   if (state.step === 'draw') draw(state, 'deck', random);
-  const plan = bestDiscard(state.hands[playerId], state.round, { keepWilds: !state.outBy });
-  discard(state, { card: plan.card, melds: plan.melds, goOut: !state.outBy && plan.points === 0 });
+  const { card, melds, points } = choose(state.hands[state.turn], state.round, { keepWilds: !state.outBy });
+  discard(state, { card, melds, goOut: !state.outBy && points === 0 });
+}
+
+/**
+ * Keep the turn timer in step with the game: a fresh clock for each person's turn, and
+ * none for bots, between rounds, or while nobody is there. Returns whether it changed.
+ */
+export function setClock(state, connected, now) {
+  const { clock = null, turnCount, options, phase } = state;
+  if (!options.timer || phase !== 'playing' || !connected.size || find(state, state.turn).bot) state.clock = null;
+  else if (clock?.turn !== turnCount) {
+    const justDealt = state.log.at(-1)?.what === 'dealt';
+    state.clock = { turn: turnCount, ends: now + options.timer * 1000 + GRACE + (justDealt ? DEALING : 0) };
+  }
+  return state.clock !== clock;
+}
+
+/** Note how a player has arranged their own cards. Returns whether it changed. */
+export function setLayout(state, playerId, layout) {
+  const hand = state.hands[playerId];
+  if (state.phase !== 'playing' || !hand?.length) return false;
+  const before = JSON.stringify(layoutOf(state, playerId));
+  (state.layouts ??= {})[playerId] = fitLayout(layout, hand);
+  return JSON.stringify(layoutOf(state, playerId)) !== before;
+}
+
+/** How a player's cards are arranged, as far as we know. They may have drawn or discarded since saying so. */
+function layoutOf(state, id) {
+  const layout = state.layouts?.[id];
+  return layout ? fitLayout(layout, state.hands[id] ?? []) : null;
+}
+
+/** The nearest layout that has every card in the hand exactly once, and no others. */
+function fitLayout({ groups, loose, picked }, hand) {
+  const left = new Set(hand);
+  const list = (cards) => (Array.isArray(cards) ? cards : []);
+  const take = (cards) => list(cards).filter((c) => left.delete(c));
+  return {
+    groups: list(groups).map(take).filter((g) => g.length),
+    loose: [...take(loose), ...left],
+    picked: hand.filter((c) => list(picked).includes(c)),
+  };
 }
 
 /** Apply one player's action. Throws GameError and leaves the state alone if it isn't allowed. */
 export function act(state, playerId, action, { connected, random = Math.random }) {
   const player = find(state, playerId);
-  check(player && (!player.gone || (player.back && action?.type === 'leave')), 'You’re not in this game.');
+  check(player && present(player), 'You’re not in this game.');
   const hostOnly = () => check(hostOf(state, connected) === playerId, 'Only the host can do that.');
   const myTurn = (step) => {
     check(state.phase === 'playing' && state.turn === playerId, 'It isn’t your turn.');
@@ -336,6 +404,14 @@ export function act(state, playerId, action, { connected, random = Math.random }
       check(state.phase === 'lobby', 'You can only change that before the game starts.');
       state.options.helper = !!action.on;
       break;
+    case 'setTimer': {
+      hostOnly();
+      check(state.phase === 'lobby', 'You can only change that before the game starts.');
+      const { seconds } = action;
+      check(seconds === 0 || (Number.isInteger(seconds) && seconds >= TIMER.min && seconds <= TIMER.max), 'The turn timer can’t be set to that.');
+      state.options.timer = seconds;
+      break;
+    }
     case 'addBot':
       hostOnly();
       addBot(state);
@@ -362,6 +438,7 @@ export function act(state, playerId, action, { connected, random = Math.random }
       hostOnly();
       check(state.phase === 'roundEnd', 'This round isn’t over yet.');
       state.round++;
+      seatWaiting(state);
       state.dealer = leftOf(state, state.dealer);
       deal(state, random);
       break;
@@ -381,10 +458,10 @@ export function act(state, playerId, action, { connected, random = Math.random }
       break;
     case 'remove':
       hostOnly();
-      remove(state, action.playerId);
+      remove(state, action.playerId, random);
       break;
     case 'leave':
-      remove(state, playerId, true);
+      remove(state, playerId, random, true);
       break;
     default:
       throw new GameError('Unknown action.');
@@ -395,11 +472,16 @@ export function act(state, playerId, action, { connected, random = Math.random }
 function watchable(state, playerId) {
   const { turn } = state;
   if (state.phase !== 'playing' || !state.laid[playerId] || state.laid[turn]) return null;
-  return { id: turn, hand: state.hands[turn], drawn: state.drawn };
+  return { id: turn, hand: state.hands[turn], drawn: state.drawn, layout: layoutOf(state, turn) };
+}
+
+/** What the turn timer shows: ms left, out of how many. There is a little extra while cards are dealt. */
+function clockFace({ clock, options }, now) {
+  return clock && { left: Math.max(0, clock.ends - GRACE - now), total: options.timer * 1000 };
 }
 
 /** Everything one player is allowed to see. Other hands are only a count, unless watchable. */
-export function viewFor(state, playerId, connected) {
+export function viewFor(state, playerId, connected, now = Date.now()) {
   const over = state.phase === 'gameOver';
   return {
     code: state.code,
@@ -412,6 +494,8 @@ export function viewFor(state, playerId, connected) {
     dealer: state.dealer,
     turn: state.turn,
     step: state.step,
+    turnCount: state.turnCount ?? 0,
+    clock: clockFace(state, now) ?? null,
     outBy: state.outBy,
     stopped: !!state.stopped,
     deckCount: state.deck.length,
@@ -439,8 +523,7 @@ export function viewFor(state, playerId, connected) {
 
 /** What someone's list of games says about this one. Only people who have played in it get details. */
 export function summaryFor(state, token) {
-  const seats = state.players.filter((p) => p.token === token && !p.quit);
-  const me = seats.find(present) ?? seats[0];
+  const me = seatOf(state, token);
   const summary = { code: state.code, phase: state.phase, you: me?.id ?? null };
   if (!me) return summary;
   return {
