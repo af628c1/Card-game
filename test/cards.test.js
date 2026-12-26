@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { cardHtml, cardName, chip, suitNames } from '../public/cards.js';
 import { newDeck, SUITS } from '../public/rules.js';
-import { sample } from '../public/season.js';
+import { DRIFTS, sample } from '../public/season.js';
 import { DECKS, settings, THEMES } from '../public/settings.js';
 import { homeView, sheetView } from '../public/views.js';
 
@@ -47,7 +47,7 @@ test('no picture is missing from the welcome page, settings, rules or seasons', 
     const rules = sheetView({ name: 'rules' }, null);
     const html = homeView({ name: '', pickTheme: true }) + settingsPage + rules + Object.keys(THEMES).map(sample).join('');
     assert.ok(used(html).length > 30);
-    for (const picture of used(html)) assert.ok(pictures.has(picture), picture);
+    for (const picture of [...used(html), ...Object.values(DRIFTS).flat()]) assert.ok(pictures.has(picture), picture);
     assert.ok(rules.includes(`five suits (${Object.values(suitNames()).join(', ')})`));
     assert.match(settingsPage, new RegExp(`data-name="deck" data-value="${deck}" aria-pressed="true"`));
   });
