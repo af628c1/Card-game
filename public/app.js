@@ -6,6 +6,7 @@ import { forgetRoom, knownRooms, myToken, rememberRoom } from './identity.js';
 import {
   after, afterDraw, beforeDraw, celebrate, finishMotion, holdDiscard, motionOn, playLast, releasedAt, returnHeld,
 } from './motion.js';
+import { drift } from './season.js';
 import { applySettings, changeSetting, hasPickedTheme, settings } from './settings.js';
 import { store } from './store.js';
 import {
@@ -428,6 +429,7 @@ function render() {
     return;
   }
   renderWaiting = false;
+  drift(settings.theme);
   if (ui.ending) return;
   const inGame = ui.screen === 'room' && ui.view.phase !== 'lobby';
   const news = ui.screen === 'room' ? newEvents() : [];

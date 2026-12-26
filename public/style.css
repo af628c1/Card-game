@@ -25,6 +25,7 @@
  *   table, table-2   the patterned background      accent       main buttons
  *   tray             panels and your hand          mark         outlines: picked cards, whose turn
  *   back-1, back-2   the backs of the cards        mark-text    the same color, dark enough for text
+ *   bit-1 to bit-3   what drifts by in the background, for a season
  */
 :root, [data-theme='lilac'] {
   --table: #e0daf5;
@@ -71,6 +72,78 @@
   --back-2: #ffd052;
   --rule: #d3e3d0;
 }
+[data-theme='spring'] {
+  --table: #fbe6ee;
+  --table-2: #f9dfea;
+  --tray: #fff8fa;
+  --line: #e0adc3;
+  --text: #4a1f3a;
+  --text-dim: #7a4964;
+  --accent: #bfe58a;
+  --accent-hover: #cdeca1;
+  --mark: #a13a7c;
+  --mark-text: #8f306d;
+  --back-1: #cf6a9f;
+  --back-2: #cdeca1;
+  --rule: #f3dbe5;
+  --bit-1: #f5a9c7;
+  --bit-2: #ffffff;
+  --bit-3: #f8bfd4;
+}
+[data-theme='summer'] {
+  --table: #fdf1c7;
+  --table-2: #fbecbb;
+  --tray: #fffcf0;
+  --line: #d9bf74;
+  --text: #3d3410;
+  --text-dim: #5f5426;
+  --accent: #7fdbd3;
+  --accent-hover: #9be5de;
+  --mark: #0e7c86;
+  --mark-text: #0b6a73;
+  --back-1: #17919b;
+  --back-2: #ffd65c;
+  --rule: #efe3b8;
+  --bit-1: #c9a95c;
+  --bit-2: #c4a354;
+  --bit-3: #d0b368;
+}
+[data-theme='fall'] {
+  --table: #f7e6cf;
+  --table-2: #f4e0c6;
+  --tray: #fefaf3;
+  --line: #d8b48a;
+  --text: #46290f;
+  --text-dim: #72502f;
+  --accent: #f6b94d;
+  --accent-hover: #f9c86f;
+  --mark: #96500f;
+  --mark-text: #86440c;
+  --back-1: #b5651d;
+  --back-2: #f6c667;
+  --rule: #ecd9c0;
+  --bit-1: #efbf6b;
+  --bit-2: #eaa56a;
+  --bit-3: #cfa679;
+}
+[data-theme='winter'] {
+  --table: #d3e1f4;
+  --table-2: #cad9f0;
+  --tray: #f6f9fe;
+  --line: #9db4d8;
+  --text: #1a2c50;
+  --text-dim: #465a80;
+  --accent: #a5e3ee;
+  --accent-hover: #bbebf3;
+  --mark: #2f5cab;
+  --mark-text: #284f94;
+  --back-1: #4673be;
+  --back-2: #e6f3fb;
+  --rule: #d6e0f0;
+  --bit-1: #ffffff;
+  --bit-2: #ffffff;
+  --bit-3: #f0f6fb;
+}
 
 * { box-sizing: border-box; margin: 0; }
 html { color-scheme: light; -webkit-text-size-adjust: 100%; }
@@ -86,7 +159,33 @@ h1, h2 { font-family: 'Grenze Gotisch', serif; font-weight: 600; line-height: 1;
 h3 { font-size: 1rem; font-weight: 700; }
 small { font-size: .82em; font-weight: 400; color: var(--text-dim); }
 .defs { position: absolute; width: 0; height: 0; }
+/* Parts of the pictures in it */
+.bare { fill: var(--face, var(--paper)); } /* the card showing through */
+.ink, .bare-ink { fill: none; stroke: currentColor; stroke-linecap: round; stroke-linejoin: round; }
+.bare-ink { stroke: var(--face, var(--paper)); }
+.vein { fill: none; stroke: var(--table); stroke-width: .7; stroke-linecap: round; }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+
+/* What drifts by in the background of a season (season.js) */
+#season { position: fixed; inset: 0; z-index: -1; overflow: hidden; pointer-events: none; }
+#season i {
+  --across: calc(var(--x) * 100vw); --down: calc(var(--y) * 100vh); /* where it starts, and stays with animations off */
+  position: absolute; left: 0; top: 0; width: var(--size); height: var(--size); color: var(--bit-1);
+  translate: var(--across) var(--down); rotate: var(--tilt);
+  animation: fall var(--time) linear calc(var(--time) * var(--y) * -1) infinite, sway var(--swing) ease-in-out calc(var(--swing) * var(--x) * -9) infinite alternate;
+}
+#season i:nth-child(3n + 2) { color: var(--bit-2); }
+#season i:nth-child(3n) { color: var(--bit-3); }
+#season svg { display: block; width: 100%; height: 100%; fill: currentColor; }
+@keyframes fall { from { translate: var(--across) -8vh; } to { translate: var(--across) 108vh; } }
+@keyframes sway {
+  from { transform: translateX(calc(var(--sway) * -1)); rotate: calc(var(--tilt) - 50deg); }
+  to { transform: translateX(var(--sway)); rotate: calc(var(--tilt) + 50deg); }
+}
+/* Seeds blow across instead, the right way up */
+[data-theme='summer'] #season i { rotate: 15deg; animation-name: waft, bob; animation-delay: calc(var(--time) * var(--x) * -1), calc(var(--swing) * var(--y) * -9); }
+@keyframes waft { from { translate: -10vw calc(var(--down) + 8vh); } to { translate: 110vw calc(var(--down) - 8vh); } }
+@keyframes bob { from { transform: translateY(calc(var(--sway) * -.6)); rotate: 2deg; } to { transform: translateY(calc(var(--sway) * .6)); rotate: 28deg; } }
 
 /* Controls */
 button, input { font: inherit; color: inherit; }
@@ -116,7 +215,7 @@ button:disabled { cursor: default; }
 
 /* Cards. Everything inside is sized from --w. */
 .card {
-  --w: var(--card);
+  --w: var(--card); --face: var(--paper);
   position: relative; flex: none; display: block; padding: 0; overflow: hidden; text-align: left;
   font-size: calc(var(--w) / 10); width: 10em; height: 14em; border-radius: 1.1em;
   background: var(--paper); color: var(--spade); border: 0;
@@ -125,7 +224,7 @@ button:disabled { cursor: default; }
 }
 .card svg { display: block; fill: currentColor; }
 .s-T { color: var(--star); } .s-H { color: var(--heart); } .s-C { color: var(--club); } .s-S { color: var(--spade); } .s-D { color: var(--diamond); } .s-X { color: var(--text); }
-.card.wild { background: var(--wild); box-shadow: inset 0 0 0 .3em var(--wild-edge), 0 0 0 1px #2a152038, 0 1px 3px #0003; }
+.card.wild { --face: var(--wild); background: var(--wild); box-shadow: inset 0 0 0 .3em var(--wild-edge), 0 0 0 1px #2a152038, 0 1px 3px #0003; }
 .idx { position: absolute; top: .55em; left: .5em; width: 3.7em; display: grid; justify-items: center; gap: .35em; }
 .idx b { font-size: 4.3em; line-height: .85; font-weight: 900; letter-spacing: -.07em; }
 .idx svg { width: 2.6em; height: 2.6em; }
@@ -138,20 +237,37 @@ button:disabled { cursor: default; }
 }
 .empty { background: none; box-shadow: inset 0 0 0 2px var(--line); }
 
-/* Settings gear and color picker */
+/* The animals have more to show than the classic suits, so they're bigger */
+[data-deck='animals'] { --heart: #c2347a; }
+[data-deck='classic'] { --heart: #c4243b; }
+[data-deck='animals'] .idx svg { width: 3.4em; height: 3.4em; }
+[data-deck='animals'] .pip { right: .5em; bottom: .55em; }
+[data-deck='animals'] .s-X .pip svg { width: 6em; height: 6em; }
+[data-deck='animals'] .code-cards svg { width: 3.8em; height: 3.8em; }
+
+/* Settings gear, and tiles to choose from */
 .gear { display: grid; place-content: center; width: 40px; min-height: 40px; padding: 0; }
 .gear svg { display: block; width: 22px; height: 22px; fill: currentColor; }
 .corner { position: absolute; top: max(.6rem, env(safe-area-inset-top)); right: max(.75rem, env(safe-area-inset-right)); }
-.themes { display: grid; gap: .5rem; border: 0; padding: 0; text-align: left; }
-.themes legend { padding: 0 0 .4rem; font-weight: 700; }
-.themes div { display: grid; grid-template-columns: repeat(3, 1fr); gap: .5rem; }
-.theme { display: grid; gap: .3rem; padding: .3rem .3rem .35rem; background: var(--paper); border: 1.5px solid var(--line); border-radius: 12px; font-weight: 700; line-height: 1.2; text-align: center; }
-.theme[aria-pressed='true'] { border-color: var(--mark); box-shadow: 0 0 0 1.5px var(--mark); }
+.picker { display: grid; gap: .5rem; border: 0; padding: 0; text-align: left; }
+.picker legend { padding: 0 0 .4rem; font-weight: 700; }
+.picker div { display: grid; grid-template-columns: repeat(12, 1fr); gap: .5rem; }
+.picker button { display: grid; gap: .3rem; padding: .3rem .3rem .35rem; background: var(--paper); border: 1.5px solid var(--line); border-radius: 12px; font-size: clamp(.8rem, 4.2vw, 1rem); font-weight: 700; line-height: 1.2; text-align: center; }
+.picker [aria-pressed='true'] { border-color: var(--mark); box-shadow: 0 0 0 1.5px var(--mark); }
+.theme { grid-column: span 4; }
+.theme:nth-child(n + 4) { grid-column: span 3; } /* the four seasons, in a row of their own */
+.deck { grid-column: span 6; }
+.suits { display: grid; grid-template-columns: repeat(3, auto); justify-content: center; gap: .3rem .5rem; padding: .35rem 0 .15rem; }
+.suits svg { display: block; width: 28px; height: 28px; fill: currentColor; }
 .swatch {
-  display: grid; align-content: end; height: 46px; border-radius: 8px; overflow: hidden;
+  position: relative; display: grid; align-content: end; height: 46px; border-radius: 8px; overflow: hidden;
   background: var(--table) repeating-conic-gradient(from 32deg at 50% 50%, var(--table-2) 0 116deg, var(--table) 0 180deg) 0 0 / 20px 32px;
 }
 .swatch::after { content: ''; height: 20px; background: linear-gradient(var(--accent) 0 0) center / 45% 9px no-repeat, var(--tray); border-top: 1.5px solid var(--mark); }
+.swatch i { position: absolute; left: 8%; top: 5px; color: var(--bit-1); rotate: -20deg; }
+.swatch i:nth-child(2) { left: 41%; top: 9px; color: var(--bit-2); rotate: 25deg; }
+.swatch i:nth-child(3) { left: 72%; top: 3px; color: var(--bit-3); rotate: 70deg; }
+.swatch svg { display: block; width: 14px; height: 14px; fill: currentColor; }
 
 /* Home, invite, lobby */
 .home { position: relative; max-width: 25rem; margin: 0 auto; padding: calc(max(.6rem, env(safe-area-inset-top)) + 40px + .6rem) 1.25rem 2rem; min-height: 100dvh; display: flex; flex-direction: column; justify-content: center; gap: 1rem; text-align: center; }
@@ -178,8 +294,9 @@ button:disabled { cursor: default; }
 .game .yours { color: var(--mark-text); }
 .game .go { grid-area: 1 / 2 / 3; font-weight: 700; text-decoration: underline; text-underline-offset: .2em; }
 .fan { display: flex; justify-content: center; margin-bottom: .25rem; }
-.fan .card { --w: clamp(54px, 17vw, 72px); transform-origin: 50% 160%; margin: 0 -13px; }
-.fan .card:nth-child(1) { rotate: -22deg; } .fan .card:nth-child(2) { rotate: -11deg; } .fan .card:nth-child(4) { rotate: 11deg; } .fan .card:nth-child(5) { rotate: 22deg; }
+.fan .card { --w: clamp(52px, 16.5vw, 70px); transform-origin: 50% 160%; margin: 0 -15px; }
+.fan .card:nth-child(1) { rotate: -22deg; } .fan .card:nth-child(2) { rotate: -13deg; } .fan .card:nth-child(3) { rotate: -4deg; }
+.fan .card:nth-child(4) { rotate: 4deg; } .fan .card:nth-child(5) { rotate: 13deg; } .fan .card:nth-child(6) { rotate: 22deg; }
 .code-cards { display: flex; justify-content: center; gap: .5rem; }
 .code-cards .card { --w: 68px; display: grid; place-content: center; justify-items: center; gap: .6em; }
 .code-cards b { font: 900 6.500em/.8 'Alegreya Sans', sans-serif; }

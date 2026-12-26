@@ -2,8 +2,8 @@
 // travel by itself. Instead a copy of the card flies across a layer on top, while the
 // real one waits, hidden, where the copy will land.
 
+import { cardHtml, suitIcon } from './cards.js';
 import { settings } from './settings.js';
-import { cardHtml } from './views.js';
 
 const FLY = 400; // ms for a card to cross the table
 const DEAL_FLY = 320;
@@ -333,7 +333,7 @@ export function celebrate(id) {
     const suit = 'THCSD'[i % 5];
     const el = document.createElement('div');
     el.className = `bit s-${suit}`;
-    el.innerHTML = `<svg><use href="#s-${suit}"/></svg>`;
+    el.innerHTML = suitIcon(suit);
     el.style.setProperty('--size', `${10 + Math.random() * 10}px`);
     layer.append(el);
     const duration = 1500 + Math.random() * 900;
