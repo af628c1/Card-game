@@ -1,29 +1,19 @@
 // Browser side: the connection to the room, what the player taps or drags, and redrawing.
 
+import { buzz, clearRibbon, ribbon, toast } from './announce.js';
 import { Hand } from './hand.js';
+import { forgetRoom, knownRooms, myToken, rememberRoom } from './identity.js';
 import {
-  afterDraw, beforeDraw, finishMotion, holdDiscard, motionOn, playLast, releasedAt, returnHeld,
+  after, afterDraw, beforeDraw, celebrate, finishMotion, holdDiscard, motionOn, playLast, releasedAt, returnHeld,
 } from './motion.js';
 import { applySettings, changeSetting, hasPickedTheme, settings } from './settings.js';
 import { store } from './store.js';
 import {
-  homeView, inviteView, lobbyView, resultsView, sheetView, startedView, tableView, wayOut,
+  gamesList, homeView, inviteView, lobbyView, resultsView, sheetView, startedView, tableView, timeName, wayOut,
 } from './views.js';
 
 const app = document.getElementById('app');
 const dialog = document.getElementById('sheet');
-const toastBox = document.getElementById('toast');
-
-/** A secret that identifies this browser, so a refresh gets the same seat back. */
-function deviceToken() {
-  let token = store.get('token');
-  if (!token) {
-    token = Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, '0')).join('');
-    store.set('token', token);
-  }
-  return token;
-}
-const token = deviceToken();
 
 const ui = {
   screen: 'home', // home | connecting | invite | started | room
@@ -33,22 +23,31 @@ const ui = {
   selected: new Set(),
   sheet: null,
   error: '',
+  notice: '',
   busy: false,
   seen: null, // number of the last game event already shown
   shown: null, // which phase of the game is on the page
   ending: false, // the round's last discard is still landing
+  limit: null, // { seconds, sent }: a turn limit we've picked that the room doesn't have yet
+  late: false, // the turn timer has played for us and we haven't said so yet
+  told: null, // { out, turn }: which round's going out, and which turn of ours, we've announced
+  called: null, // the turn of ours whose ribbon has come up
+  warned: null, // the turn of ours whose clock has buzzed
+  clockEnds: 0, // when the current turn runs out of time
   seats: [],
   players: [],
+  games: [], // for the list on the home page
+  allGames: false,
 };
 
 /* ---------- Connection ---------- */
 
 const net = { ws: null, retry: 0, timer: null, awaitingPong: null, name: null, seat: null };
 
-function connect(code, { name = null } = {}) {
+function connect(code, { name = null, seat = null } = {}) {
   ui.code = code;
   net.name = name;
-  net.seat = null;
+  net.seat = seat; // our own, to sit back down in after the host removed us
   net.retry = 0;
   openSocket();
 }
@@ -62,6 +61,7 @@ function openSocket() {
   old?.close();
   const ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/api/rooms/${ui.code}/ws`);
   net.ws = ws;
+  shared = null;
   ws.onopen = () => hello();
   ws.onmessage = ({ data }) => {
     if (net.ws !== ws) return;
@@ -78,8 +78,10 @@ function openSocket() {
   };
 }
 
-function hello() {
-  net.ws?.send(JSON.stringify({ type: 'hello', token, name: net.name, seat: net.seat }));
+async function hello() {
+  const { ws } = net;
+  const token = await myToken();
+  if (net.ws === ws && online()) ws.send(JSON.stringify({ type: 'hello', token, name: net.name, seat: net.seat }));
 }
 
 function disconnect() {
@@ -98,11 +100,22 @@ function ping() {
   net.ws.send('ping');
   net.awaitingPong = setTimeout(openSocket, 6000);
 }
-setInterval(ping, 20000);
+let lastPing = Date.now();
+setInterval(() => {
+  const asleep = Date.now() - lastPing > 40_000;
+  lastPing = Date.now();
+  if (asleep) wake();
+  ping();
+}, 20000);
+
+/** Back at this page. If it's still connected, say so: the answer catches us up on the game. */
 function wake() {
-  if (document.visibilityState !== 'visible' || !ui.code || ui.screen === 'home') return;
-  if (online()) ping();
-  else openSocket();
+  if (document.visibilityState !== 'visible') return;
+  if (ui.screen === 'home') return loadGames();
+  if (!ui.code) return;
+  if (!online()) return openSocket();
+  ping();
+  if (ui.screen === 'room') net.ws.send(JSON.stringify({ type: 'here' }));
 }
 document.addEventListener('visibilitychange', wake);
 window.addEventListener('online', wake);
@@ -123,6 +136,9 @@ function receive(message) {
     case 'state':
       enterRoom(message.view);
       break;
+    case 'watch':
+      if (ui.view?.watch) ui.view.watch = message.watch;
+      break;
     case 'needName':
       ui.screen = 'invite';
       ui.players = message.players;
@@ -133,12 +149,17 @@ function receive(message) {
       net.seat = null;
       break;
     case 'noRoom':
+      forgetRoom(ui.code);
       goHome(`There’s no room ${ui.code}. Check the code and try again.`);
       break;
     case 'removed':
-      goHome(ui.leaving ? '' : 'You’re no longer in that room.');
+      if (ui.leaving || ui.view?.phase === 'lobby') {
+        forgetRoom(ui.code); // No seat to come back to.
+        goHome(ui.leaving ? '' : 'You’re no longer in that room.');
+      } else goHome('', 'The host took you out of that game, but you can rejoin it here.');
       break;
     case 'error':
+      ui.limit = null;
       returnHeld();
       if (ui.screen === 'room') toast(message.message);
       else {
@@ -150,6 +171,7 @@ function receive(message) {
       }
       break;
   }
+  sendTimer();
   render();
 }
 
@@ -157,10 +179,11 @@ function enterRoom(view) {
   const before = ui.view;
   ui.screen = 'room';
   ui.view = view;
+  if (view.clock) ui.clockEnds = Date.now() + view.clock.left;
   ui.error = '';
   net.name = null;
   net.seat = null;
-  store.set('last', view.code);
+  rememberRoom(view.code);
   if (new URLSearchParams(location.search).get('room') !== view.code) history.replaceState(null, '', `?room=${view.code}`);
 
   const key = `${view.code}/${view.game}/${view.round}`;
@@ -172,11 +195,7 @@ function enterRoom(view) {
   saveHand();
   ui.selected = new Set([...ui.selected].filter((c) => view.hand.includes(c)));
 
-  const myTurn = view.turn === view.you;
-  document.title = myTurn ? 'Your turn! · Wild Court' : 'Wild Court';
-  if (myTurn && before && before.turn !== view.you) {
-    try { navigator.vibrate?.(60); } catch { /* Not supported. */ }
-  }
+  document.title = view.turn === view.you ? 'Your turn! · Wild Court' : 'Wild Court';
   if (before && before.phase !== view.phase) {
     if (ui.sheet?.name !== 'rules') ui.sheet = null;
     scrollTo(0, 0);
@@ -187,37 +206,213 @@ function saveHand() {
   store.set('hand', JSON.stringify(ui.hand));
 }
 
-function goHome(error = '') {
+function goHome(error = '', notice = '') {
   disconnect();
+  ui.screen = 'home';
   finishMotion();
-  Object.assign(ui, { screen: 'home', view: null, seen: null, ending: false, sheet: null, error, leaving: false, busy: false });
+  Object.assign(ui, {
+    view: null, seen: null, told: null, called: null, warned: null, late: false, limit: null, ending: false,
+    sheet: null, error, notice, leaving: false, busy: false,
+  });
   ui.selected.clear();
-  if (store.get('last') === ui.code) store.set('last', null);
   document.title = 'Wild Court';
   history.replaceState(null, '', location.pathname);
+  loadGames();
+}
+
+/** Look up how each of our games is getting on, then fill in the list. */
+async function loadGames() {
+  ui.games = knownRooms().map((room) => ({ ...room, ...ui.games.find((g) => g.code === room.code) }));
+  const token = await myToken();
+  const rooms = knownRooms(); // Read again, in case the spare copy brought some back.
+  if (!rooms.length) return;
+  let answer = null;
+  try {
+    const response = await fetch('/api/games', { method: 'POST', body: JSON.stringify({ token, codes: rooms.map((r) => r.code) }) });
+    if (response.ok) answer = await response.json();
+  } catch { /* Offline: the list still works as links. */ }
+  answer?.expired.forEach(forgetRoom);
+  ui.games = knownRooms().map((room) => ({ ...room, info: answer?.games.find((g) => g.code === room.code), failed: !answer }));
+  // Only the list is redrawn, so nobody loses their place while typing their name.
+  const list = app.querySelector('.games');
+  if (ui.screen === 'home' && list) list.outerHTML = gamesList(ui.games, ui.allGames);
 }
 
 /* ---------- Drawing the page ---------- */
 
-/** What has happened since the last redraw, for animating. */
+/** What has happened since the last redraw. */
 function newEvents() {
-  const { view } = ui;
-  const latest = view.log.at(-1)?.n ?? 0;
-  const seen = ui.seen;
-  ui.seen = latest;
-  if (seen === null || !motionOn()) return [];
-  const events = view.log.filter((e) => e.n > seen);
+  const { log } = ui.view;
+  const { seen } = ui;
+  ui.seen = log.at(-1)?.n ?? 0;
+  return seen === null ? [] : log.filter((e) => e.n > seen);
+}
+
+/** The part of it to animate. */
+function toAnimate(events) {
+  if (!motionOn()) return [];
   const dealt = events.findLastIndex((e) => e.what === 'dealt');
   if (dealt >= 0) return events.slice(dealt);
   return events.length > 6 ? [] : events; // Back after a while away: just show the table.
 }
 
-let pointerDown = false;
+/* ---------- Big news ---------- */
+
+const TURN_BUZZ = [90, 70, 90]; // on, off, on
+
+/**
+ * Someone going out, and the start of our turn, each get a ribbon: once, after any cards
+ * have landed. While the page is hidden that waits, since coming back to it always brings
+ * the latest state, and so another redraw.
+ */
+function announce(wait) {
+  const { view } = ui;
+  const round = `${view.game}/${view.round}`;
+  const { turnCount } = view;
+  ui.told ??= { out: view.outBy && round };
+  if (document.hidden) return;
+  const out = view.outBy && ui.told.out !== round;
+  const turn = view.turn === view.you && ui.told.turn !== turnCount;
+  if (!out && !turn) return;
+  if (out) ui.told.out = round;
+  if (turn) ui.told.turn = turnCount;
+  after(wait, () => {
+    if (ui.shown !== 'playing' || ui.screen !== 'room') return;
+    if (document.hidden) { // Since just now, so it still has to be told.
+      if (out) ui.told.out = null;
+      if (turn) ui.told.turn = null;
+      return;
+    }
+    const ours = turn && myTurn() === turnCount;
+    if (ours) {
+      ui.called = turnCount;
+      frame();
+      buzz(TURN_BUZZ);
+    }
+    if (out) callOut();
+    else if (ours) ribbon(ui.view.outBy ? 'Your last turn!' : 'Your turn!', { look: 'turn', time: 1500 });
+  });
+}
+
+/** The number of this turn if it's ours, or null. */
+const myTurn = () => (ui.view?.phase === 'playing' && ui.view.turn === ui.view.you ? ui.view.turnCount : null);
+
+function callOut() {
+  const { outBy, players, turn, you } = ui.view;
+  if (!outBy) return;
+  const me = players.find((p) => p.id === you);
+  const stillIn = me.id !== outBy && !me.gone;
+  const strip = app.querySelector('.players')?.getBoundingClientRect();
+  celebrate(outBy === you ? null : outBy);
+  ribbon(`${outBy === you ? 'You' : players.find((p) => p.id === outBy).name} went out!`, {
+    look: 'out',
+    note: turn === you ? 'This is your last turn.' : stillIn ? 'You get one last turn.' : 'Everyone else gets one last turn.',
+    top: strip ? Math.max(0, strip.bottom) : 0, // under the names, so theirs stays in sight
+    time: 2400,
+  });
+}
+
+/** The edge of the screen glows for as long as it's our turn. */
+function frame() {
+  const turn = ui.shown === 'playing' ? myTurn() : null;
+  document.body.classList.toggle('your-turn', turn !== null && turn === ui.called);
+}
+
+/** If the turn timer played for us, say so once we're looking, or our cards seem to change by themselves. */
+function tellLate(events) {
+  ui.late ||= events.some((e) => e.what === 'auto' && e.late && e.who === ui.view.you);
+  if (!ui.late || document.hidden) return;
+  ui.late = false;
+  toast('Time’s up! The computer played that turn for you.');
+}
+
+/* ---------- Turn timer ---------- */
+
+function tick() {
+  const clock = app.querySelector('.clock b')?.parentElement;
+  if (!clock || !ui.view?.clock) return; // The table can stay up for a moment after its game has moved on.
+  const { total } = ui.view.clock;
+  // It starts with a little extra while the cards are dealt, which isn't worth showing.
+  const left = Math.min(total, Math.max(0, ui.clockEnds - Date.now()));
+  const low = left <= Math.min(10_000, total / 3);
+  const seconds = Math.ceil(left / 1000);
+  clock.querySelector('b').textContent = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
+  clock.style.setProperty('--left', left / total);
+  clock.classList.toggle('low', low);
+  if (low && myTurn() && ui.warned !== myTurn()) {
+    ui.warned = myTurn();
+    buzz(60);
+  }
+}
+setInterval(tick, 200);
+
+/** Pick a limit for the room. It shows here at once. */
+function setTimer(seconds) {
+  if (seconds) changeSetting('timer', seconds);
+  ui.limit = { seconds, sent: false };
+  sendTimer();
+}
+
+/** Called again after every message, since news already on its way can still have an older limit. */
+function sendTimer() {
+  const { limit, view } = ui;
+  if (!limit) return;
+  if (ui.screen !== 'room' || view.phase !== 'lobby' || (limit.sent && view.options.timer === limit.seconds)) ui.limit = null;
+  else if (online() && !ui.busy) limit.sent = send({ type: 'setTimer', seconds: limit.seconds });
+}
+
+/* ---------- Showing how our cards are arranged ---------- */
+
+let shared = null; // what we last sent
+let sharing = null;
+
+/**
+ * Tell the server how we have our cards, but only when it makes a difference: once someone
+ * is out, for the players who are done and watching, and with a turn timer and no helper,
+ * since running out of time then plays our own sets.
+ */
+function shareLayout() {
+  sharing ??= setTimeout(() => {
+    sharing = null;
+    const { hand, selected, view } = ui;
+    if (ui.screen !== 'room' || view.phase !== 'playing' || !view.hand.length || !online()) return;
+    if (!view.outBy && (!view.options.timer || view.options.helper)) return;
+    const layout = JSON.stringify({ type: 'arrange', groups: hand.groups, loose: hand.loose, picked: [...selected] });
+    if (shared === hand.key + layout) return;
+    shared = hand.key + layout;
+    net.ws.send(layout);
+  }, 150);
+}
+
+/* ---------- Drawing ---------- */
+
+let pointerDown = false; // dragging or tapping a card
+let pressing = null; // on any other control: a timer, since phones don't always say when a finger lifts
 let renderWaiting = false;
+
+/** While something is being pressed or slid, leave it where it is. */
+function press(ms = 4000) {
+  clearTimeout(pressing);
+  pressing = setTimeout(release, ms);
+}
+/** The press is over, so redraw after whatever comes of it. */
+function release() {
+  clearTimeout(pressing);
+  pressing = null;
+  setTimeout(() => renderWaiting && render());
+}
+document.addEventListener('pointerdown', ({ target }) => {
+  const control = target.closest?.('button, label, input');
+  if (control && !control.disabled && !control.dataset.card) press();
+});
+// iPhones send the click a moment after the finger lifts, and not at all if the button has been replaced by then.
+document.addEventListener('pointerup', () => pressing && press(300));
+document.addEventListener('click', release, true);
+document.addEventListener('pointercancel', release);
 
 /** Finds the same button again after a redraw, so keyboard users keep their place. */
 function selectorFor(el) {
-  return ['card', 'do', 'name', 'value', 'type', 'by', 'from', 'group', 'sheet', 'id']
+  return ['card', 'do', 'change', 'name', 'value', 'type', 'by', 'from', 'group', 'sheet', 'id', 'code']
     .filter((key) => el.dataset[key])
     .map((key) => `[data-${key}="${CSS.escape(el.dataset[key])}"]`)
     .join('');
@@ -229,17 +424,20 @@ const pickTheme = !hasPickedTheme;
 
 function render() {
   // Redrawing mid-tap would pull the card out from under the player's finger.
-  if (pointerDown) {
+  if (pointerDown || pressing) {
     renderWaiting = true;
     return;
   }
   renderWaiting = false;
   if (ui.ending) return;
   const inGame = ui.screen === 'room' && ui.view.phase !== 'lobby';
-  const events = ui.screen === 'room' ? newEvents() : [];
+  const news = ui.screen === 'room' ? newEvents() : [];
+  const events = toAnimate(news);
+  tellLate(news);
   if (inGame && ui.view.phase !== 'playing' && ui.shown === 'playing' && events.some((e) => e.what === 'discarded')) {
     // Let the last discard land before the results take over.
     ui.ending = true;
+    frame();
     playLast(ui.view, events, () => {
       ui.ending = false;
       render();
@@ -253,11 +451,11 @@ function render() {
 
   let html;
   if (ui.screen === 'home') {
-    html = homeView({ name, error: ui.error, code: typed.code ?? '', lastRoom: store.get('last'), busy: ui.busy, pickTheme });
-  } else if (ui.screen === 'connecting') html = '<main class="home"><p class="lede">Finding the room…</p></main>';
+    html = homeView({ name, error: ui.error, notice: ui.notice, code: typed.code ?? '', games: gamesList(ui.games, ui.allGames), busy: ui.busy, pickTheme });
+  } else if (ui.screen === 'connecting') html = '<main class="home"><p class="lede">Finding the room…</p><p class="links"><button class="link" data-do="home">Main menu</button></p></main>';
   else if (ui.screen === 'invite') html = inviteView({ code: ui.code, name, error: ui.error, players: ui.players, pickTheme });
   else if (ui.screen === 'started') html = startedView({ code: ui.code, seats: ui.seats });
-  else if (ui.view.phase === 'lobby') html = lobbyView(ui.view);
+  else if (ui.view.phase === 'lobby') html = lobbyView(ui.view, ui.limit?.seconds);
   else if (ui.view.phase === 'playing') html = tableView(ui.view, ui.hand, ui);
   else html = resultsView(ui.view);
   if (ui.screen !== 'home' && !online()) html += '<div class="offline" role="status">Reconnecting…</div>';
@@ -276,9 +474,16 @@ function render() {
   }
   if (focused) app.querySelector(focused)?.focus({ preventScroll: true });
   ui.shown = ui.screen === 'room' ? ui.view.phase : null;
-  if (ui.shown === 'playing') afterDraw(ui.view, events, was);
-  else finishMotion();
+  tick();
+  frame();
   renderSheet();
+  if (ui.shown === 'playing') {
+    announce(afterDraw(ui.view, events, was));
+    shareLayout();
+  } else {
+    finishMotion();
+    clearRibbon();
+  }
 }
 
 function renderSheet() {
@@ -292,9 +497,10 @@ function renderSheet() {
   const same = dialog.dataset.name === ui.sheet.name;
   const focused = same && dialog.contains(document.activeElement) ? selectorFor(document.activeElement) : null;
   dialog.dataset.name = ui.sheet.name;
-  dialog.innerHTML = html;
+  dialog.querySelector('.sheet').innerHTML = html;
   if (!dialog.open) dialog.showModal();
-  if (same) dialog.querySelector('.sheet-body').scrollTop = scroll;
+  // "Are you sure?" and what it means are at the bottom.
+  if (same) dialog.querySelector('.sheet-body').scrollTop = ui.sheet.confirm ? 1e6 : scroll;
   if (focused) dialog.querySelector(focused)?.focus({ preventScroll: true });
 }
 dialog.addEventListener('close', () => {
@@ -303,16 +509,6 @@ dialog.addEventListener('close', () => {
 dialog.addEventListener('click', (e) => {
   if (e.target === dialog) dialog.close(); // tapped outside the sheet
 });
-
-let toastTimer;
-function toast(text) {
-  // A modal dialog covers everything outside it, so show the message on top of it.
-  (dialog.open ? dialog : document.body).append(toastBox);
-  toastBox.textContent = text;
-  toastBox.classList.add('show');
-  clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => toastBox.classList.remove('show'), 3200);
-}
 
 /* ---------- Taps and forms ---------- */
 
@@ -348,12 +544,14 @@ const handlers = {
   confirm: ({ type }) => (ui.sheet.confirm = type),
   share,
   home: () => goHome(),
-  rejoin() {
+  open({ code, seat }) {
+    ui.error = '';
     ui.screen = 'connecting';
-    connect(store.get('last'));
+    connect(code, { seat });
   },
+  allGames: () => (ui.allGames = true),
   retry: () => hello(),
-  claim({ id }) {
+  rejoin({ id }) {
     net.seat = id;
     hello();
   },
@@ -419,14 +617,28 @@ document.addEventListener('click', (event) => {
   render();
 });
 
-document.addEventListener('change', (event) => {
-  const { change } = event.target.dataset;
-  if (change === 'helper') send({ type: 'setHelper', on: event.target.checked });
-  if (change === 'animations') changeSetting('animations', event.target.checked);
+document.addEventListener('change', ({ target }) => {
+  const { change } = target.dataset;
+  if (change === 'helper') send({ type: 'setHelper', on: target.checked });
+  if (change === 'timerOn') setTimer(target.checked ? settings.timer : 0);
+  if (change === 'timer') setTimer(Number(target.value));
+  if (change === 'animations' || change === 'buzz') changeSetting(change, target.checked);
+  if (change === 'buzz') buzz(TURN_BUZZ);
+  if (change === 'timerOn' || change === 'timer') {
+    release();
+    render();
+  }
 });
 
-document.addEventListener('input', (event) => {
-  if (event.target.name === 'code') event.target.value = event.target.value.toUpperCase().replace(/[^A-Z]/g, '');
+document.addEventListener('input', ({ target }) => {
+  if (target.name === 'code') target.value = target.value.toUpperCase().replace(/[^A-Z]/g, '');
+  if (target.dataset.change === 'timer') {
+    press();
+    const time = timeName(Number(target.value));
+    target.closest('.limit').querySelector('output').textContent = time;
+    target.setAttribute('aria-valuetext', time);
+    target.style.setProperty('--at', (target.value - target.min) / (target.max - target.min));
+  }
 });
 
 document.addEventListener('submit', async (event) => {
@@ -578,5 +790,5 @@ const invited = new URLSearchParams(location.search).get('room')?.toUpperCase();
 if (/^[A-Z]{4}$/.test(invited ?? '')) {
   ui.screen = 'connecting';
   connect(invited);
-}
+} else loadGames();
 render();

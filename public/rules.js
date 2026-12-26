@@ -14,6 +14,8 @@ export const FIRST_ROUND = 3;
 export const LAST_ROUND = 13;
 export const MIN_PLAYERS = 2;
 export const MAX_PLAYERS = 7;
+/** What the turn timer can be set to, in seconds. */
+export const TIMER = { min: 15, max: 180, step: 15, usual: 60 };
 
 const FACES = { 11: 'J', 12: 'Q', 13: 'K' };
 const FACE_NAMES = { 11: 'Jack', 12: 'Queen', 13: 'King' };
@@ -169,14 +171,29 @@ export function bestDiscard(ids, round, { keepWilds = false } = {}) {
   const { solve, layout } = solver(ids, round);
   const full = (1 << ids.length) - 1;
   const options = ids.map((card, i) => ({ card, mask: full ^ (1 << i), points: solve(full ^ (1 << i)) }));
+  const { card, mask } = cheapest(options, round, keepWilds);
+  return { card, ...layout(mask) };
+}
+
+/** The same choice, counting only the sets a player has put together themselves. */
+export function ownDiscard(ids, groups, round, { keepWilds = false } = {}) {
+  const options = ids.map((card) => {
+    const melds = groups.map((g) => g.filter((id) => id !== card)).filter((g) => isMeld(g, round));
+    const used = new Set(melds.flat());
+    const dead = ids.filter((id) => id !== card && !used.has(id));
+    return { card, melds, dead, points: handPoints(dead, round) };
+  });
+  return cheapest(options, round, keepWilds);
+}
+
+function cheapest(options, round, keepWilds) {
   const natural = options.filter((o) => !isWild(o.card, round));
   const goesOut = options.some((o) => o.points === 0);
   const pool = keepWilds && !goesOut && natural.length ? natural : options;
-  pool.sort(
+  return pool.sort(
     (a, b) =>
       a.points - b.points ||
       isWild(a.card, round) - isWild(b.card, round) ||
       cardPoints(b.card, round) - cardPoints(a.card, round),
-  );
-  return { card: pool[0].card, ...layout(pool[0].mask) };
+  )[0];
 }

@@ -34,7 +34,8 @@ export const motionOn = () => settings.animations && !document.hidden;
 /* ---------- Timing ---------- */
 
 // Plain timers rather than animation events, which browsers pause in background tabs.
-function after(ms, run) {
+/** Do something once cards have had time to land, or at once if the player skips ahead. */
+export function after(ms, run) {
   if (skipping || ms <= 0) return run();
   const job = { run, due: performance.now() + ms };
   job.timer = setTimeout(() => {
@@ -234,14 +235,18 @@ export function beforeDraw() {
   return { cards, top, watching: find('.watching')?.dataset.watching };
 }
 
-/** After a redraw: animate each new event, and slide hand cards that changed place. */
+/**
+ * After a redraw: animate each new event, and slide hand cards that changed place.
+ * Returns how many ms until it has all happened.
+ */
 export function afterDraw(view, events, was) {
   round = view.round;
   top = view.discardTop;
   if (!motionOn()) {
     if (jobs.size) finishMotion();
     letGo();
-    return dress();
+    dress();
+    return 0;
   }
   const time = play(view, events, was);
   const watching = find('.watching');
@@ -260,6 +265,7 @@ export function afterDraw(view, events, was) {
     }
   }
   dress();
+  return time;
 }
 
 function play(view, events, was) {
@@ -310,6 +316,40 @@ function layDown(view, who, was, start) {
     const cards = view.players.find((p) => p.id === who)?.laid;
     const all = cards ? [...cards.melds.flat(), ...cards.dead].filter((c) => was.cards.has(c)) : [];
     all.forEach((card, i) => fly({ card, from: was.cards.get(card), to: middle(36), fade: 'out', delay: start + i * 30 }));
+  }
+}
+
+/** Someone went out: confetti in the five suits from their name, or up from our own hand. */
+export function celebrate(id) {
+  if (!motionOn() || skipping) return;
+  const plate = id && find(`.player[data-id="${id}"]`);
+  plate?.animate([{ scale: 1 }, { scale: 1.14, offset: 0.3 }, { scale: 1 }], { duration: 500, easing: 'ease-out' });
+  const from = id ? seat(id) : { left: innerWidth / 2, top: innerHeight, width: 0, height: 0 };
+  const x = from.left + from.width / 2;
+  const y = from.top + from.height / 2;
+  // Up from the bottom of the screen for us; out from a name at the top, and down over the table.
+  const [bits, spread, lift, drop] = id ? [45, 300, 70, innerHeight * 0.6] : [70, 420, innerHeight * 0.85, 300];
+  for (let i = 0; i < bits; i++) {
+    const suit = 'THCSD'[i % 5];
+    const el = document.createElement('div');
+    el.className = `bit s-${suit}`;
+    el.innerHTML = `<svg><use href="#s-${suit}"/></svg>`;
+    el.style.setProperty('--size', `${10 + Math.random() * 10}px`);
+    layer.append(el);
+    const duration = 1500 + Math.random() * 900;
+    const sideways = (Math.random() - 0.5) * 2 * spread;
+    const up = lift * (0.4 + Math.random() * 0.6);
+    const down = up + drop * (0.3 + Math.random() * 0.7);
+    const spin = (Math.random() - 0.5) * 900;
+    // Thrown up by `up` px and then falling `down` px, in ten straight steps.
+    const pull = Math.sqrt(up) + Math.sqrt(down);
+    const steps = Array.from({ length: 11 }, (_, n) => {
+      const t = n / 10;
+      const height = pull * t * (2 * Math.sqrt(up) - pull * t);
+      return { transform: `translate(${x + sideways * (1 - (1 - t) ** 2)}px, ${y - height}px) rotate(${spin * t}deg)`, opacity: t < 0.7 ? 1 : (1 - t) / 0.3 };
+    });
+    el.animate(steps, { duration, easing: 'linear', fill: 'both' });
+    after(duration, () => el.remove());
   }
 }
 
