@@ -32,7 +32,7 @@ You get an address like `wild-court.<your-name>.workers.dev` to share.
 - When someone goes out there's a gold ribbon and confetti, and their name stays gold for the rest of the round.
 - The host can set a turn timer in the lobby, from 15 seconds to 3 minutes. When someone runs out of time the computer plays that turn: as well as it can with the hand helper on, or with it off using only the sets they've grouped themselves. The clock stops while nobody is there.
 - The suits are sheep, alpacas, lizards, cats and elks, and the Jokers are tiny dragons. The gear at the top right can switch to stars, hearts, clubs, spades and diamonds instead. That only changes what you see, so people with different cards can play together.
-- Everyone picks their own colors on their first visit: Sky, Meadow, Lilac or one of the four seasons, which have petals, dandelion seeds, leaves or snow drifting by in the background. The gear changes them later, and each browser remembers its own.
+- Everyone picks their own colors on their first visit: Sky, Meadow, Lilac or one of the four seasons, which have petals, suns, leaves or snow drifting by in the background. The gear changes them later, and each browser remembers its own.
 - Cards shuffle, deal and move between hands and piles. Tap to skip a deal. The gear can turn animations off, which also stops the leaves and snow.
 - Once you're done for the round, you see the hand of whoever is still playing, grouped the way they have it. A button switches between watching and just waiting. Players who are still in never see anyone's cards.
 - The hand helper finds your best sets and tells you when you can go out. The host can turn it off before the game starts for a harder game.

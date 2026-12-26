@@ -104,9 +104,9 @@
   --back-1: #17919b;
   --back-2: #ffd65c;
   --rule: #efe3b8;
-  --bit-1: #c9a95c;
-  --bit-2: #c4a354;
-  --bit-3: #d0b368;
+  --bit-1: #f8c63f;
+  --bit-2: #f6ab3a;
+  --bit-3: #fbd35a;
 }
 [data-theme='fall'] {
   --table: #f7e6cf;
@@ -163,7 +163,8 @@ small { font-size: .82em; font-weight: 400; color: var(--text-dim); }
 .bare { fill: var(--face, var(--paper)); } /* the card showing through */
 .ink, .bare-ink { fill: none; stroke: currentColor; stroke-linecap: round; stroke-linejoin: round; }
 .bare-ink { stroke: var(--face, var(--paper)); }
-.vein { fill: none; stroke: var(--table); stroke-width: .7; stroke-linecap: round; }
+.vein, .face { fill: none; stroke: var(--table); stroke-width: .7; stroke-linecap: round; }
+.face { stroke-width: 1.4; }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 
 /* What drifts by in the background of a season (season.js) */
@@ -182,10 +183,10 @@ small { font-size: .82em; font-weight: 400; color: var(--text-dim); }
   from { transform: translateX(calc(var(--sway) * -1)); rotate: calc(var(--tilt) - 50deg); }
   to { transform: translateX(var(--sway)); rotate: calc(var(--tilt) + 50deg); }
 }
-/* Seeds blow across instead, the right way up */
-[data-theme='summer'] #season i { rotate: 15deg; animation-name: waft, bob; animation-delay: calc(var(--time) * var(--x) * -1), calc(var(--swing) * var(--y) * -9); }
+/* Suns sail across instead, the right way up */
+[data-theme='summer'] #season i { rotate: none; animation-name: waft, bob; animation-delay: calc(var(--time) * var(--x) * -1), calc(var(--swing) * var(--y) * -9); }
 @keyframes waft { from { translate: -10vw calc(var(--down) + 8vh); } to { translate: 110vw calc(var(--down) - 8vh); } }
-@keyframes bob { from { transform: translateY(calc(var(--sway) * -.6)); rotate: 2deg; } to { transform: translateY(calc(var(--sway) * .6)); rotate: 28deg; } }
+@keyframes bob { from { transform: translateY(calc(var(--sway) * -.6)); rotate: -13deg; } to { transform: translateY(calc(var(--sway) * .6)); rotate: 13deg; } }
 
 /* Controls */
 button, input { font: inherit; color: inherit; }

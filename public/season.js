@@ -1,5 +1,5 @@
 // The color schemes named after seasons have something drifting by in the background: petals,
-// dandelion seeds, leaves or snow. It's on a layer of its own, so redrawing the page doesn't
+// suns, leaves or snow. It's on a layer of its own, so redrawing the page doesn't
 // disturb it. How it moves is in style.css.
 
 import { icon } from './cards.js';
@@ -7,7 +7,7 @@ import { icon } from './cards.js';
 /** What drifts by, the commoner things more than once. */
 const DRIFTS = {
   spring: ['petal', 'petal', 'blossom', 'petal'],
-  summer: ['seed'],
+  summer: ['smile', 'sun', 'shine'],
   fall: ['birch', 'maple', 'oak'],
   winter: ['snow', 'flake', 'snow', 'snow'],
 };
