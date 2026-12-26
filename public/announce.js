@@ -1,6 +1,7 @@
-// Things that pop up over the page: short messages, the ribbon for big news, and the
-// phone's buzz.
+// Ways to get a player's attention: short messages, the ribbon for big news, and the
+// phone's buzz or ding.
 
+import { ding } from './ding.js';
 import { canBuzz, settings } from './settings.js';
 
 const dialog = document.getElementById('sheet');
@@ -66,8 +67,11 @@ document.addEventListener('pointerdown', () => {
   if (showing && performance.now() - showing.since > 600) hideRibbon();
 }, true);
 
-/** Only Android phones let a web page do this. Lengths in ms: on, off, on... */
-export function buzz(pattern) {
+const BUZZES = { turn: [90, 70, 90], hurry: 60 }; // ms: on, off, on
+
+/** Our turn has come ('turn'), or our time is nearly up ('hurry'): buzz on Android, ding on iPhones. */
+export function nudge(why) {
+  ding(why);
   if (!canBuzz || !settings.buzz) return;
-  try { navigator.vibrate(pattern); } catch { /* Not allowed just now. */ }
+  try { navigator.vibrate(BUZZES[why]); } catch { /* Not allowed just now. */ }
 }

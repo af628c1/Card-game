@@ -5,7 +5,7 @@ import {
   rankLabel, rankPlural,
 } from './rules.js';
 import { Hand } from './hand.js';
-import { canBuzz, settings, THEMES } from './settings.js';
+import { canBuzz, canDing, settings, THEMES } from './settings.js';
 
 export const esc = (text) =>
   String(text).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
@@ -543,19 +543,19 @@ const sheet = (title, body) => `
   <div class="sheet-head"><h2 id="sheet-title">${title}</h2><button class="btn small" data-do="close">Close</button></div>
   <div class="sheet-body">${body}</div>`;
 
+const settingSwitch = (name, title, what) => `
+    <label class="switch">
+      <input type="checkbox" data-change="${name}" ${settings[name] ? 'checked' : ''}>
+      <span><b>${title}</b> ${what}</span>
+    </label>`;
+
 function settingsSheet(open, view) {
   const sure = confirming(open, 'leave');
   return sheet('Settings', `
     ${themePicker('Colors')}
-    <label class="switch">
-      <input type="checkbox" data-change="animations" ${settings.animations ? 'checked' : ''}>
-      <span><b>Animations</b> Cards shuffle, deal and move around the table.</span>
-    </label>
-    ${canBuzz ? `
-    <label class="switch">
-      <input type="checkbox" data-change="buzz" ${settings.buzz ? 'checked' : ''}>
-      <span><b>Buzz</b> Your phone buzzes when it’s your turn.</span>
-    </label>` : ''}
+    ${settingSwitch('animations', 'Animations', 'Cards shuffle, deal and move around the table.')}
+    ${canBuzz ? settingSwitch('buzz', 'Buzz', 'Your phone buzzes when it’s your turn.') : ''}
+    ${canDing ? settingSwitch('ding', 'Ding', 'A soft sound when it’s your turn, unless you’re on silent.') : ''}
     <p class="saved">Saved on this device.</p>
     ${view ? `<h3>Room ${view.code}</h3>
     <div class="stack">

@@ -12,12 +12,16 @@ const DEFAULTS = {
   // Off to begin with for anyone who has asked their device for less motion.
   animations: !globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches,
   watch: true, // Watch the others finish the round once you're done.
-  buzz: true, // When it's your turn, on phones that can.
+  buzz: true, // When it's your turn, on Android phones.
+  ding: true, // The same, on iPhones.
   timer: TIMER.usual, // The turn limit this player last chose for a room, in seconds.
 };
 
+const touch = !!globalThis.matchMedia?.('(pointer: coarse)').matches; // a phone or tablet
 /** iPhones don't let web pages buzz, and computers say they can but don't. */
-export const canBuzz = !!globalThis.navigator?.vibrate && !!globalThis.matchMedia?.('(pointer: coarse)').matches;
+export const canBuzz = touch && !!navigator.vibrate;
+/** So iPhones and iPads ding instead (ding.js). */
+export const canDing = touch && !canBuzz && /^Apple/.test(navigator.vendor) && !!globalThis.AudioContext;
 
 function load() {
   try {

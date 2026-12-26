@@ -1,6 +1,6 @@
 // Browser side: the connection to the room, what the player taps or drags, and redrawing.
 
-import { buzz, clearRibbon, ribbon, toast } from './announce.js';
+import { clearRibbon, nudge, ribbon, toast } from './announce.js';
 import { Hand } from './hand.js';
 import { forgetRoom, knownRooms, myToken, rememberRoom } from './identity.js';
 import {
@@ -32,7 +32,7 @@ const ui = {
   late: false, // the turn timer has played for us and we haven't said so yet
   told: null, // { out, turn }: which round's going out, and which turn of ours, we've announced
   called: null, // the turn of ours whose ribbon has come up
-  warned: null, // the turn of ours whose clock has buzzed
+  warned: null, // the turn of ours we've been told is nearly out of time
   clockEnds: 0, // when the current turn runs out of time
   seats: [],
   players: [],
@@ -259,8 +259,6 @@ function toAnimate(events) {
 
 /* ---------- Big news ---------- */
 
-const TURN_BUZZ = [90, 70, 90]; // on, off, on
-
 /**
  * Someone going out, and the start of our turn, each get a ribbon: once, after any cards
  * have landed. While the page is hidden that waits, since coming back to it always brings
@@ -288,7 +286,7 @@ function announce(wait) {
     if (ours) {
       ui.called = turnCount;
       frame();
-      buzz(TURN_BUZZ);
+      nudge('turn');
     }
     if (out) callOut();
     else if (ours) ribbon(ui.view.outBy ? 'Your last turn!' : 'Your turn!', { look: 'turn', time: 1500 });
@@ -340,9 +338,9 @@ function tick() {
   clock.querySelector('b').textContent = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
   clock.style.setProperty('--left', left / total);
   clock.classList.toggle('low', low);
-  if (low && myTurn() && ui.warned !== myTurn()) {
+  if (low && myTurn() && ui.warned !== myTurn() && !document.hidden) {
     ui.warned = myTurn();
-    buzz(60);
+    nudge('hurry');
   }
 }
 setInterval(tick, 200);
@@ -623,8 +621,8 @@ document.addEventListener('change', ({ target }) => {
   if (change === 'helper') send({ type: 'setHelper', on: target.checked });
   if (change === 'timerOn') setTimer(target.checked ? settings.timer : 0);
   if (change === 'timer') setTimer(Number(target.value));
-  if (change === 'animations' || change === 'buzz') changeSetting(change, target.checked);
-  if (change === 'buzz') buzz(TURN_BUZZ);
+  if (['animations', 'buzz', 'ding'].includes(change)) changeSetting(change, target.checked);
+  if (change === 'buzz' || change === 'ding') nudge('turn'); // a sample, if it's on now
   if (change === 'timerOn' || change === 'timer') {
     release();
     render();
