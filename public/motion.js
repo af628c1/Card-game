@@ -194,7 +194,7 @@ function shuffle(start, riffles) {
 function deal(view, start) {
   dealing = true;
   shuffling = true;
-  const mine = [...app.querySelectorAll('.hand [data-face]')].map((el) => el.dataset.face);
+  const mine = [...app.querySelectorAll('.hand [data-face]')].map((el) => el.dataset.face).filter((card) => card !== view.drawn);
   for (const card of mine) landing.add(card);
   expectOnPile(null);
 

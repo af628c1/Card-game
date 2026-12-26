@@ -252,8 +252,9 @@ function newEvents() {
 function toAnimate(events) {
   if (!motionOn()) return [];
   const dealt = events.findLastIndex((e) => e.what === 'dealt');
-  if (dealt >= 0) return events.slice(dealt);
-  return events.length > 6 ? [] : events; // Back after a while away: just show the table.
+  const recent = events.slice(Math.max(0, dealt));
+  // Back after a while away: just show the table. Dealing takes a while itself, so less can follow it.
+  return recent.length > (dealt < 0 ? 6 : 3) ? [] : recent;
 }
 
 /* ---------- Big news ---------- */
