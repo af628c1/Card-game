@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { THEMES } from '../public/settings.js';
+import { sample } from '../public/season.js';
+import { DECKS, THEMES } from '../public/settings.js';
 
 const css = readFileSync(new URL('../public/style.css', import.meta.url), 'utf8');
 const colors = (block) => Object.fromEntries([...block.matchAll(/--([\w-]+): (#[0-9a-f]{6});/g)].map((m) => m.slice(1)));
@@ -9,6 +10,8 @@ const shared = colors(css.match(/:root \{([^}]*)\}/)[1]);
 const schemes = Object.fromEntries(
   [...css.matchAll(/\[data-theme='(\w+)'\] \{([^}]*)\}/g)].map(([, name, block]) => [name, colors(block)]),
 );
+
+const decks = Object.fromEntries([...css.matchAll(/^\[data-deck='(\w+)'\] \{([^}]*)\}/gm)].map(([, name, block]) => [name, colors(block)]));
 
 const luminance = (hex) => {
   const [r, g, b] = [1, 3, 5]
@@ -25,7 +28,11 @@ test('every color scheme is defined in full', () => {
   assert.deepEqual(Object.keys(schemes).sort(), Object.keys(THEMES).sort());
   const names = Object.keys(schemes.lilac).sort();
   assert.ok(names.length > 10);
-  for (const scheme of Object.values(schemes)) assert.deepEqual(Object.keys(scheme).sort(), names);
+  const bits = ['bit-1', 'bit-2', 'bit-3']; // for the ones with something drifting by
+  for (const [name, scheme] of Object.entries(schemes)) {
+    assert.deepEqual(Object.keys(scheme).sort(), sample(name) ? [...names, ...bits].sort() : names, name);
+  }
+  assert.deepEqual(Object.keys(THEMES).filter(sample), ['spring', 'summer', 'fall', 'winter']);
 });
 
 test('text and outlines are easy to see in every color scheme', () => {
@@ -38,9 +45,21 @@ test('text and outlines are easy to see in every color scheme', () => {
   for (const [name, scheme] of Object.entries(schemes)) {
     const c = { ...shared, ...scheme };
     for (const [a, b] of text) assert.ok(contrast(c[a], c[b]) >= 4.5, `${name}: ${a} on ${b} is ${contrast(c[a], c[b]).toFixed(2)}`);
-    for (const suit of ['star', 'heart', 'club', 'spade', 'diamond']) {
-      for (const card of ['paper', 'wild']) assert.ok(contrast(c[suit], c[card]) >= 3, `${suit} on a ${card} card`);
-    }
     for (const [a, b] of outlines) assert.ok(contrast(c[a], c[b]) >= 3, `${name}: ${a} on ${b}`);
+    // Whatever drifts by goes behind the words on the table.
+    for (const bit of Object.keys(scheme).filter((key) => key.startsWith('bit-'))) {
+      assert.ok(contrast(c.text, c[bit]) >= 4.5, `${name}: text over ${bit}`);
+      assert.ok(contrast(c['text-dim'], c[bit]) >= 3, `${name}: dim text over ${bit}`);
+    }
+  }
+});
+
+test('every suit is easy to see on plain and wild cards, in both decks', () => {
+  assert.deepEqual(Object.keys(decks).sort(), Object.keys(DECKS).sort());
+  for (const [name, deck] of Object.entries(decks)) {
+    const c = { ...shared, ...deck };
+    for (const suit of ['star', 'heart', 'club', 'spade', 'diamond']) {
+      for (const card of ['paper', 'wild']) assert.ok(contrast(c[suit], c[card]) >= 3, `${name}: ${suit} on a ${card} card`);
+    }
   }
 });

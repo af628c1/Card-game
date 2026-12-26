@@ -1,47 +1,33 @@
 // Builds the HTML for each screen from the server's view and local UI state.
 
+import { cardClass, cardFace, cardHtml, cardName, chip, icon, suitIcon, suitNames } from './cards.js';
 import {
-  FIRST_ROUND, LAST_ROUND, MAX_PLAYERS, TIMER, bestDiscard, cardName, isBook, isMeld, isRun, isWild, parse,
-  rankLabel, rankPlural,
+  FIRST_ROUND, LAST_ROUND, MAX_PLAYERS, TIMER, bestDiscard, isBook, isMeld, isRun, isWild, rankPlural,
 } from './rules.js';
 import { Hand } from './hand.js';
-import { canBuzz, settings, THEMES } from './settings.js';
+import { sample } from './season.js';
+import { canBuzz, canDing, DECKS, settings, THEMES } from './settings.js';
 
 export const esc = (text) =>
   String(text).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 
-const icon = (id) => `<svg aria-hidden="true"><use href="#s-${id}"/></svg>`;
 const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
-
-function cardFace(id) {
-  const { joker, suit, rank } = parse(id);
-  return joker
-    ? `<span class="idx">${icon('X')}<i>Joker</i></span><span class="pip">${icon('X')}</span>`
-    : `<span class="idx"><b>${rankLabel(rank)}</b>${icon(suit)}</span><span class="pip">${icon(suit)}</span>`;
-}
-
-const cardClass = (id, round) => `card s-${parse(id).suit ?? 'X'}${isWild(id, round) ? ' wild' : ''}`;
-
-/** A card that's just for looking at. */
-export const cardHtml = (id, round, extra = '') =>
-  `<span class="${cardClass(id, round)} ${extra}" data-face="${id}" role="img" aria-label="${cardName(id)}">${cardFace(id)}</span>`;
-
-/** Short inline name such as "7♠", drawn with the suit icon. */
-function chip(id) {
-  const { joker, suit, rank } = parse(id);
-  return joker ? 'a Joker' : `<span class="tag s-${suit}" aria-label="${cardName(id)}">${rankLabel(rank)}${icon(suit)}</span>`;
-}
 
 /* ---------- Settings ---------- */
 
 const gear = (place = '') =>
   `<button class="btn small gear ${place}" data-do="sheet" data-sheet="settings" aria-label="Settings">${icon('gear')}</button>`;
 
-const themePicker = (label) => `
-  <fieldset class="themes"><legend>${label}</legend><div>${Object.entries(THEMES).map(([id, name]) => `
-    <button type="button" class="theme" data-do="setting" data-name="theme" data-value="${id}" aria-pressed="${settings.theme === id}">
-      <span class="swatch" data-theme="${id}"></span>${name}</button>`).join('')}</div>
+/** Tiles to choose one from, each with a picture of what you'd get. */
+const picker = (label, setting, choices, picture) => `
+  <fieldset class="picker ${setting}s"><legend>${label}</legend><div>${Object.entries(choices).map(([id, name]) => `
+    <button type="button" class="${setting}" data-do="setting" data-name="${setting}" data-value="${id}" aria-pressed="${settings[setting] === id}">
+      ${picture(id)}${name}</button>`).join('')}</div>
   </fieldset>`;
+
+const themePicker = (label) => picker(label, 'theme', THEMES, (id) => `<span class="swatch" data-theme="${id}">${sample(id)}</span>`);
+const deckPicker = () => picker('Cards', 'deck', DECKS, (id) => `<span class="suits" data-deck="${id}">${[...'DHCSTX']
+  .map((suit) => `<span class="s-${suit}">${suitIcon(suit, id)}</span>`).join('')}</span>`);
 
 /* ---------- Home and lobby ---------- */
 
@@ -50,7 +36,7 @@ const nameField = (name) => `
     <input name="name" value="${esc(name)}" maxlength="14" autocomplete="given-name" autocapitalize="words" required></label>`;
 
 export function homeView({ name, error, notice, code = '', games = '', busy, pickTheme }) {
-  const fan = ['T13a', 'H12a', 'X1', 'C11a', 'D10a'].map((c) => cardHtml(c, 0)).join('');
+  const fan = ['T13a', 'H12a', 'S11a', 'X1', 'C10a', 'D9a'].map((c) => cardHtml(c, 0)).join('');
   return `
   <main class="home">
     ${gear('corner')}
@@ -158,7 +144,7 @@ export function startedView({ code, seats }) {
 function codeCards(code) {
   const suits = 'THCD';
   return `<div class="code-cards" role="img" aria-label="Room code ${[...code].join(' ')}">${[...code]
-    .map((letter, i) => `<span class="card s-${suits[i]}"><b>${letter}</b>${icon(suits[i])}</span>`).join('')}</div>`;
+    .map((letter, i) => `<span class="card s-${suits[i]}"><b>${letter}</b>${suitIcon(suits[i])}</span>`).join('')}</div>`;
 }
 
 export function listNames(names) {
@@ -501,7 +487,7 @@ export function resultsView(view) {
   <main class="results ${over ? 'over' : ''} ${stopped ? 'stopped' : ''}">
     ${gear('corner')}
     <header>
-      ${over && !stopped ? `<div class="crown" aria-hidden="true">${icon('X')}</div>` : ''}
+      ${over && !stopped ? `<div class="crown" aria-hidden="true">${suitIcon('X')}</div>` : ''}
       <h1>${title}</h1><p class="lede">${sub}</p>
       ${host ? `<button class="btn ${stopped ? '' : 'primary'}" data-do="act" data-type="${next.type}">${next.label}</button>` : `<p class="wait">${next.wait}</p>`}
     </header>
@@ -543,19 +529,20 @@ const sheet = (title, body) => `
   <div class="sheet-head"><h2 id="sheet-title">${title}</h2><button class="btn small" data-do="close">Close</button></div>
   <div class="sheet-body">${body}</div>`;
 
+const settingSwitch = (name, title, what) => `
+    <label class="switch">
+      <input type="checkbox" data-change="${name}" ${settings[name] ? 'checked' : ''}>
+      <span><b>${title}</b> ${what}</span>
+    </label>`;
+
 function settingsSheet(open, view) {
   const sure = confirming(open, 'leave');
   return sheet('Settings', `
     ${themePicker('Colors')}
-    <label class="switch">
-      <input type="checkbox" data-change="animations" ${settings.animations ? 'checked' : ''}>
-      <span><b>Animations</b> Cards shuffle, deal and move around the table.</span>
-    </label>
-    ${canBuzz ? `
-    <label class="switch">
-      <input type="checkbox" data-change="buzz" ${settings.buzz ? 'checked' : ''}>
-      <span><b>Buzz</b> Your phone buzzes when it’s your turn.</span>
-    </label>` : ''}
+    ${deckPicker()}
+    ${settingSwitch('animations', 'Animations', 'Cards shuffle, deal and move around the table, and the seasons drift by.')}
+    ${canBuzz ? settingSwitch('buzz', 'Buzz', 'Your phone buzzes when it’s your turn.') : ''}
+    ${canDing ? settingSwitch('ding', 'Ding', 'A soft sound when it’s your turn, unless you’re on silent.') : ''}
     <p class="saved">Saved on this device.</p>
     ${view ? `<h3>Room ${view.code}</h3>
     <div class="stack">
@@ -569,7 +556,7 @@ function settingsSheet(open, view) {
 }
 
 export function sheetView(open, view) {
-  if (open.name === 'rules') return sheet('How to play', rulesText);
+  if (open.name === 'rules') return sheet('How to play', rulesText());
   if (open.name === 'settings') return settingsSheet(open, view);
   if (!view) return null;
   if (open.name === 'scores') return sheet('Scores', scorePad(view));
@@ -595,10 +582,10 @@ const confirming = (open, what) => open.confirm === what;
 
 const example = (cards, round) => `<div class="sets"><span class="set">${cards.map((c) => cardHtml(c, round)).join('')}</span></div>`;
 
-const rulesText = `
+const rulesText = () => `
   <p><b>Lowest score after eleven rounds wins.</b> Get every card in your hand into books and runs before anyone else does.</p>
   <h3>The cards</h3>
-  <p>Two decks with five suits (stars, hearts, clubs, spades, diamonds), 3 up to King, plus six Jokers. There are no aces or twos.</p>
+  <p>Two decks with five suits (${Object.values(suitNames()).join(', ')}), 3 up to King, plus six Jokers. There are no aces or twos.</p>
   <h3>Rounds and wild cards</h3>
   <p>You get 3 cards in round one, 4 in round two, and so on up to 13. The number of cards is also what’s wild: 3s, then 4s, all the way to Kings. Jokers are always wild. Wild cards look gold.</p>
   <h3>Your turn</h3>

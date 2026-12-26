@@ -3,13 +3,8 @@
 // A card is a short string: suit letter, rank, then which of the two decks it
 // came from ("H10a" = ten of hearts, deck a). Jokers are "X1" to "X6".
 
-export const SUITS = {
-  T: 'stars',
-  H: 'hearts',
-  C: 'clubs',
-  S: 'spades',
-  D: 'diamonds',
-};
+/** Stars, hearts, clubs, spades and diamonds, unless the player sees them as animals (cards.js). */
+export const SUITS = ['T', 'H', 'C', 'S', 'D'];
 export const FIRST_ROUND = 3;
 export const LAST_ROUND = 13;
 export const MIN_PLAYERS = 2;
@@ -21,7 +16,8 @@ const FACES = { 11: 'J', 12: 'Q', 13: 'K' };
 const FACE_NAMES = { 11: 'Jack', 12: 'Queen', 13: 'King' };
 
 export const rankLabel = (rank) => FACES[rank] ?? String(rank);
-export const rankPlural = (rank) => (FACE_NAMES[rank] ? `${FACE_NAMES[rank]}s` : `${rank}s`);
+export const rankName = (rank) => FACE_NAMES[rank] ?? String(rank);
+export const rankPlural = (rank) => `${rankName(rank)}s`;
 
 const parsed = new Map();
 export function parse(id) {
@@ -35,16 +31,11 @@ export function parse(id) {
   return card;
 }
 
-export function cardName(id) {
-  const { joker, suit, rank } = parse(id);
-  return joker ? 'Joker' : `${FACE_NAMES[rank] ?? rank} of ${SUITS[suit]}`;
-}
-
 /** 116 cards: two decks of five suits (3 to King) plus three jokers each. */
 export function newDeck() {
   const deck = [];
   for (const copy of ['a', 'b']) {
-    for (const suit of Object.keys(SUITS)) {
+    for (const suit of SUITS) {
       for (let rank = 3; rank <= 13; rank++) deck.push(`${suit}${rank}${copy}`);
     }
   }

@@ -3,8 +3,6 @@
 
 import { arrange, cardPoints, isMeld, isWild, parse, SUITS } from './rules.js';
 
-const suitOrder = Object.keys(SUITS);
-
 export class Hand {
   constructor(saved) {
     this.key = saved?.key ?? '';
@@ -64,7 +62,7 @@ export class Hand {
     const key = (id) => {
       const { joker, suit, rank } = parse(id);
       const wild = isWild(id, round) ? 1e6 + (joker ? 1e4 : 0) : 0;
-      const s = suitOrder.indexOf(suit);
+      const s = SUITS.indexOf(suit);
       return wild + (by === 'suit' ? s * 100 + (rank ?? 0) : (rank ?? 0) * 100 + s);
     };
     this.loose.sort((a, b) => key(a) - key(b));

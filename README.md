@@ -28,11 +28,12 @@ You get an address like `wild-court.<your-name>.workers.dev` to share.
 - The home page lists the games you've played in on that browser, so you can get back into any of them. Refreshing or losing connection keeps your seat, and so does Main menu, behind the gear.
 - If someone drops out, the host can play their turn or remove them (tap their name). Someone who was removed can come back: with the same cards if that round is still going, otherwise at the next deal. A round they missed counts as that round's highest score. Choosing Leave game is for good.
 - Your seat belongs to the browser you joined with. Nobody can get into it from anywhere else, even with the room code, and that includes you on a different phone or browser.
-- On your turn a ribbon drops down and the edge of the screen glows until you've played. Android phones buzz too (there's a switch for it under the gear). iPhones don't let websites do that.
+- On your turn a ribbon drops down and the edge of the screen glows until you've played. Android phones buzz too. iPhones don't let websites do that, so they play a soft ding instead, unless they're on silent. The gear has a switch for it.
 - When someone goes out there's a gold ribbon and confetti, and their name stays gold for the rest of the round.
 - The host can set a turn timer in the lobby, from 15 seconds to 3 minutes. When someone runs out of time the computer plays that turn: as well as it can with the hand helper on, or with it off using only the sets they've grouped themselves. The clock stops while nobody is there.
-- Everyone picks their own colors (Sky, Meadow or Lilac) on their first visit. The gear at the top right changes them later, and each browser remembers its own.
-- Cards shuffle, deal and move between hands and piles. Tap to skip a deal, or turn animations off with the gear.
+- The suits are sheep, alpacas, lizards, cats and elks, and the Jokers are tiny dragons. The gear at the top right can switch to stars, hearts, clubs, spades and diamonds instead. That only changes what you see, so people with different cards can play together.
+- Everyone picks their own colors on their first visit: Sky, Meadow, Lilac or one of the four seasons, which have petals, dandelion seeds, leaves or snow drifting by in the background. The gear changes them later, and each browser remembers its own.
+- Cards shuffle, deal and move between hands and piles. Tap to skip a deal. The gear can turn animations off, which also stops the leaves and snow.
 - Once you're done for the round, you see the hand of whoever is still playing, grouped the way they have it. A button switches between watching and just waiting. Players who are still in never see anyone's cards.
 - The hand helper finds your best sets and tells you when you can go out. The host can turn it off before the game starts for a harder game.
 
@@ -45,8 +46,11 @@ You get an address like `wild-court.<your-name>.workers.dev` to share.
 | `src/bot.js` | How computer players choose their moves. |
 | `src/worker.js` | Rooms, connections, saving. |
 | `public/app.js`, `views.js`, `hand.js`, `style.css` | What you see and touch. |
+| `public/cards.js` | Drawing the cards, in either deck. The pictures are in `index.html`. |
+| `public/season.js` | What drifts by in the background of a season. |
 | `public/motion.js` | Card animations and confetti. |
 | `public/announce.js` | The ribbons, short messages and buzz. |
+| `public/ding.js` | The soft ding for iPhones. |
 | `public/identity.js` | Which player a browser is, and which games it has played in. |
 | `public/settings.js` | Each player's own settings. Color schemes are at the top of `style.css`. |
 
