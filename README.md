@@ -30,6 +30,7 @@ You get an address like `wild-court.<your-name>.workers.dev` to share.
 - Your seat belongs to the browser you joined with. Nobody can get into it from anywhere else, even with the room code, and that includes you on a different phone or browser.
 - On your turn a banner drops down and the edge of the screen glows until you've played. Android phones buzz too. iPhones don't let websites do that, so they play a soft ding instead, unless they're on silent. The gear has a switch for it.
 - When someone goes out there's a banner and confetti, and their name stays gold for the rest of the round.
+- Playing again shuffles the order everyone plays in. With two players, whoever went second goes first.
 - The host can set a turn timer in the lobby, from 15 seconds to 3 minutes. When someone runs out of time the computer plays that turn: as well as it can with the hand helper on, or with it off using only the sets they've grouped themselves. The clock stops while nobody is there.
 - The suits are sheep, alpacas, lizards, cats and elks, and the Jokers are tiny dragons. The gear at the top right can switch to stars, hearts, clubs, spades and diamonds instead. That only changes what you see, so people with different cards can play together.
 - Everyone picks their own colors on their first visit: Sky, Meadow, Lilac or one of the four seasons, which have petals, suns and popsicles, leaves or snow drifting by in the background. The gear changes them later, and each browser remembers its own.

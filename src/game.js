@@ -25,7 +25,8 @@ export function createGame(code) {
     phase: 'lobby', // lobby | playing | roundEnd | gameOver
     options: { helper: true, timer: 0 }, // timer: seconds for each turn, or 0 for no limit
     game: 0,
-    players: [],
+    players: [], // in the order they play
+    joined: [], // ids in the order they joined, as of the last time the players were shuffled
     round: 0,
     dealer: null,
     turn: null,
@@ -52,10 +53,16 @@ const active = (state) => state.players.filter((p) => !p.gone);
 export const present = (p) => !p.gone || !!p.back;
 const people = (state) => active(state).filter((p) => !p.bot);
 
+/** Players in the order they joined. Anyone who came after the last shuffle is still at the end. */
+function byJoining({ players, joined = [] }) {
+  const early = joined.map((id) => players.find((p) => p.id === id)).filter(Boolean);
+  return [...early, ...players.filter((p) => !early.includes(p))];
+}
+
 /** The first person to join runs the room, or the next one along while they're away. */
 export function hostOf(state, connected) {
-  const waiting = state.players.filter((p) => !p.bot && p.back);
-  const players = [...people(state), ...waiting];
+  const line = byJoining(state).filter((p) => !p.bot);
+  const players = [...line.filter((p) => !p.gone), ...line.filter((p) => p.back)];
   return (players.find((p) => connected.has(p.id)) ?? players[0])?.id ?? null;
 }
 
@@ -158,12 +165,22 @@ function log(state, what, who, extra = {}) {
   state.log = state.log.slice(-12);
 }
 
-function shuffle(cards, random) {
-  for (let i = cards.length - 1; i > 0; i--) {
+function shuffle(list, random) {
+  for (let i = list.length - 1; i > 0; i--) {
     const j = Math.floor(random() * (i + 1));
-    [cards[i], cards[j]] = [cards[j], cards[i]];
+    [list[i], list[j]] = [list[j], list[i]];
   }
-  return cards;
+  return list;
+}
+
+/** A new order for another game. Three or more never end up going round the same way as before. */
+function shufflePlayers(state, random) {
+  const { players } = state;
+  state.joined = byJoining(state).map((p) => p.id);
+  const next = (i) => players[(i + 1) % players.length];
+  const before = new Map(players.map((p, i) => [p, next(i)]));
+  shuffle(players, random);
+  if (players.length > 2 && players.every((p, i) => next(i) === before.get(p))) [players[0], players[1]] = [players[1], players[0]];
 }
 
 /** Next player to the left who is still in the game. */
@@ -416,16 +433,20 @@ export function act(state, playerId, action, { connected, random = Math.random }
       hostOnly();
       addBot(state);
       break;
-    case 'start':
+    case 'start': {
       hostOnly();
       check(state.phase === 'lobby', 'The game has already started.');
       check(state.players.length >= MIN_PLAYERS, 'You need at least two players.');
+      if (state.game) shufflePlayers(state, random);
       state.game++;
       state.round = FIRST_ROUND;
       state.log = [];
-      state.dealer = state.players[Math.floor(random() * state.players.length)].id;
+      // Never whoever dealt last, so that two players take turns at starting a game.
+      const others = state.players.filter((p) => p.id !== state.dealer);
+      state.dealer = others[Math.floor(random() * others.length)].id;
       deal(state, random);
       break;
+    }
     case 'draw':
       myTurn('draw');
       draw(state, action.from, random);

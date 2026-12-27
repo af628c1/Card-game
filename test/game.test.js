@@ -160,6 +160,8 @@ test('host passes along while the host is away', () => {
   const { state } = room(['a', 'b', 'c']);
   assert.equal(hostOf(state, new Set(['a', 'b'])), 'a');
   assert.equal(hostOf(state, new Set(['b', 'c'])), 'b');
+  delete state.joined; // a room saved before the order was ever shuffled
+  assert.equal(hostOf(state, new Set(['b', 'c'])), 'b');
 });
 
 test('nobody can take someone else’s seat, whatever state it’s in', () => {
@@ -426,7 +428,86 @@ test('playing again keeps whoever is here, including someone waiting to be dealt
   rejoin(finished, 't-c');
   assert.equal(finished.phase, 'gameOver', 'coming back doesn’t reopen a finished game');
   act(finished, 'a', { type: 'playAgain' }, { connected: new Set(['a', 'c']) });
-  assert.deepEqual(finished.players.map((p) => [p.id, p.gone, p.back, p.total]), [['a', false, false, 0], ['c', false, false, 0]]);
+  assert.deepEqual(finished.players.map((p) => [p.id, p.gone, p.back, p.total]).sort(), [['a', false, false, 0], ['c', false, false, 0]]);
+});
+
+/** Who follows whom, starting from a. */
+const circle = (ids) => [...ids.slice(ids.indexOf('a')), ...ids.slice(0, ids.indexOf('a'))].join('');
+const orderOf = ({ players }) => circle(players.map((p) => p.id));
+
+/** On to the next game, ready for the host to start it. */
+function finish({ state, play }) {
+  state.phase = 'gameOver';
+  play('a', { type: 'playAgain' });
+}
+
+test('playing again shuffles the order of play, and the host stays the host', () => {
+  for (let n = 3; n <= 7; n++) {
+    const names = 'abcdefg'.slice(0, n).split('');
+    const r = room(names);
+    const { state, ctx, play } = r;
+    play('a', { type: 'start' });
+    assert.equal(orderOf(state), names.join(''), 'the first game goes in the order they joined');
+    const seen = new Set();
+    for (let game = 0; game < 60; game++) {
+      const before = orderOf(state);
+      seen.add(before);
+      const turns = names.map(() => {
+        const { turn } = state;
+        play('a', { type: 'autoPlay', playerId: turn });
+        return turn;
+      });
+      assert.equal(circle(turns), before);
+      state.phase = 'roundEnd';
+      play('a', { type: 'nextRound' });
+      assert.equal(orderOf(state), before, 'it stays the same all through a game');
+
+      finish(r);
+      // Every other time, the shuffle itself leaves everyone where they were.
+      act(state, 'a', { type: 'start' }, { ...ctx, random: game % 2 ? Math.random : () => 0.999 });
+      assert.notEqual(orderOf(state), before);
+      assert.deepEqual(state.players.map((p) => p.id).sort(), names);
+      assert.deepEqual([hostOf(state, ctx.connected), hostOf(state, new Set(names.slice(1)))], ['a', 'b']);
+    }
+    assert.ok(seen.size >= Math.min(n * 2 - 4, 6), `only ${seen.size} orders with ${n} players`);
+  }
+});
+
+test('the order still changes when people come and go between games', () => {
+  for (let i = 0; i < 100; i++) {
+    const r = room(['a', 'b', 'c', 'd']);
+    const { state, play } = r;
+    play('a', { type: 'start' });
+    finish(r);
+    play('b', { type: 'leave' });
+    play('a', { type: 'start' });
+    assert.equal(orderOf(state), 'adc', 'three are left, so there is only one other way round');
+
+    finish(r);
+    join(state, { id: 'x', token: 't-x', name: 'x' });
+    const lobby = orderOf(state);
+    play('a', { type: 'start' });
+    assert.notEqual(orderOf(state), lobby);
+    assert.equal([...orderOf(state)].sort().join(''), 'acdx');
+    const line = ['a', 'c', 'd', 'x']; // whoever joined last is the last to run the room
+    line.forEach((id, j) => assert.equal(hostOf(state, new Set(line.slice(j))), id));
+  }
+});
+
+test('with two players, whoever went second goes first in the next game', () => {
+  const { state, play } = room(['a', 'b']);
+  let first = null;
+  for (let game = 0; game < 10; game++) {
+    play('a', { type: 'start' });
+    assert.notEqual(state.turn, first);
+    first = state.turn;
+    while (state.round < LAST_ROUND) {
+      state.phase = 'roundEnd';
+      play('a', { type: 'nextRound' });
+    }
+    state.phase = 'gameOver';
+    play('a', { type: 'playAgain' });
+  }
 });
 
 test('the games list only gives details to people who have played in the game', () => {
