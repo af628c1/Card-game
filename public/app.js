@@ -290,7 +290,7 @@ function announce(wait) {
       nudge('turn');
     }
     if (out) callOut();
-    else if (ours) ribbon(ui.view.outBy ? 'Your last turn!' : 'Your turn!', { look: 'turn', time: 1500 });
+    else if (ours) ribbon(ui.view.outBy ? 'Your last turn!' : 'Your turn!', { look: 'turn', time: 2000 });
   });
 }
 
@@ -308,7 +308,7 @@ function callOut() {
     look: 'out',
     note: turn === you ? 'This is your last turn.' : stillIn ? 'You get one last turn.' : 'Everyone else gets one last turn.',
     top: strip ? Math.max(0, strip.bottom) : 0, // under the names, so theirs stays in sight
-    time: 2400,
+    time: 3000,
   });
 }
 

@@ -1,5 +1,5 @@
-// Ways to get a player's attention: short messages, the ribbon for big news, and the
-// phone's buzz or ding.
+// Ways to get a player's attention: short messages, the ribbon (a banner) for big news,
+// and the phone's buzz or ding.
 
 import { ding } from './ding.js';
 import { canBuzz, settings } from './settings.js';
