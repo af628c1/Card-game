@@ -41,6 +41,23 @@ test('each deck draws every card with its own pictures, and they are all on the 
   assert.deepEqual(seen, { animals: 7, classic: 6 }, 'five suits and a Joker, plus a dragon’s head for the corner');
 });
 
+test('the back of a card is nine whole diamonds, equally far in from every side', () => {
+  const style = readFileSync(new URL('../public/style.css', import.meta.url), 'utf8');
+  const [, inset, outline] = style.match(/\.back::before \{[^}]* inset: ([^;]+);[^}]*polygon\(evenodd,([^)]+)\)/);
+  assert.match(inset, /^[\d.]+em$/);
+  const points = outline.split(',').map((point) => point.trim().split(' ').map((n) => parseFloat(n) * 0.06)); // from 0 to 6
+  /** A spot is colored in if a line from there to the edge crosses the outline an odd number of times. */
+  const colored = (x, y) => points.filter(([x1, y1], i) => {
+    const [x2, y2] = points[(i + 1) % points.length];
+    return y1 > y !== y2 > y && x > x1 + ((y - y1) / (y2 - y1)) * (x2 - x1);
+  }).length % 2 === 1;
+  for (let x = 0.07; x < 6; x += 0.1) { // spots that are never right on an outline
+    for (let y = 0.05; y < 6; y += 0.1) {
+      assert.equal(colored(x, y), Math.abs((x % 2) - 1) + Math.abs((y % 2) - 1) < 1, `${x}, ${y}`);
+    }
+  }
+});
+
 test('no picture is missing from the welcome page, settings, rules or seasons', () => {
   inEachDeck((deck) => {
     const settingsPage = sheetView({ name: 'settings' }, null);
