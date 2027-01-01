@@ -1,8 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { act, createGame, join, setLayout, viewFor } from '../src/game.js';
+import { EMOJIS } from '../public/emojis.js';
 import { Hand } from '../public/hand.js';
-import { lobbyView, startedView, tableView, timeName } from '../public/views.js';
+import { settings } from '../public/settings.js';
+import { lobbyView, resultsView, startedView, tableView, timeName } from '../public/views.js';
 
 const everyone = new Set(['a', 'b', 'c']);
 function game(names) {
@@ -70,4 +72,46 @@ test('watching shows a hand the way its player has it, and a computer’s in its
   Object.assign(state, { layouts: {} });
   state.players[2].bot = true;
   assert.match(watched(), /class="group good"[\s\S]*>Run</);
+});
+
+test('every emoji is a single picture with words for anyone who can’t see it, in full rows of four', () => {
+  for (const [emoji, says] of Object.entries(EMOJIS)) {
+    assert.match(emoji, /^\p{Emoji_Presentation}$/u, 'one that is never drawn as plain text');
+    assert.ok(says);
+  }
+  assert.equal(Object.keys(EMOJIS).length % 4, 0);
+});
+
+test('on every screen of a game you can send an emoji, and everyone has one place for theirs', () => {
+  const state = game(['Ann', 'Ben', 'Cat']);
+  const screens = { lobby: lobbyView(viewFor(state, 'a', everyone)) };
+  act(state, 'a', { type: 'start' }, { connected: everyone });
+  Object.assign(state, { turn: 'b', step: 'discard', hands: { a: ['H4a', 'S9a', 'D11a'], b: ['H6a', 'S6b', 'D6a', 'C13a'], c: ['T7a', 'T9a', 'C10a'] } });
+  screens.table = table(state, 'a');
+  act(state, 'b', { type: 'discard', card: 'C13a', goOut: true, melds: [['H6a', 'S6b', 'D6a']] }, { connected: everyone });
+  screens.watching = table(state, 'b');
+  settings.watch = false;
+  screens.waiting = table(state, 'b');
+  settings.watch = true;
+  for (const [id, card] of [['c', 'C10a'], ['a', 'D11a']]) {
+    act(state, id, { type: 'draw', from: 'deck' }, { connected: everyone });
+    act(state, id, { type: 'discard', card, melds: [] }, { connected: everyone });
+  }
+  assert.equal(state.phase, 'roundEnd');
+  screens.results = resultsView(viewFor(state, 'a', everyone));
+  const open = resultsView(viewFor(state, 'a', everyone), true);
+  assert.deepEqual([...open.matchAll(/data-do="emoji" data-value="([^"]+)"/g)].map((m) => m[1]), Object.keys(EMOJIS));
+  settings.emojis = false;
+  assert.ok(!table(state, 'a').includes('data-do="emojis"') && !resultsView(viewFor(state, 'a', everyone), true).includes('emoji'));
+  settings.emojis = true;
+
+  act(state, 'a', { type: 'remove', playerId: 'c' }, { connected: everyone });
+  act(state, 'a', { type: 'nextRound' }, { connected: everyone });
+  state.players[2].back = true; // and waiting for the next deal
+  screens.back = table(state, 'c');
+  for (const [name, html] of Object.entries(screens)) {
+    assert.equal(html.match(/data-do="emojis"/g)?.length, 1, name);
+    assert.deepEqual([...html.matchAll(/data-who="(\w+)"/g)].map((m) => m[1]).sort(), ['a', 'b', 'c'], name);
+    assert.ok(!html.includes('data-do="emoji"'), `${name}: closed to begin with`);
+  }
 });

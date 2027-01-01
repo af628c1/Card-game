@@ -19,6 +19,7 @@ const DEFAULTS = {
   watch: true, // Watch the others finish the round once you're done.
   buzz: true, // When it's your turn, on Android phones.
   ding: true, // The same, on iPhones.
+  emojis: true, // Send emojis to the table, and see everyone else's.
   timer: TIMER.usual, // The turn limit this player last chose for a room, in seconds.
 };
 

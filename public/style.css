@@ -252,9 +252,10 @@ button:disabled { cursor: default; }
 [data-deck='animals'] .code-cards svg { width: 3.8em; height: 3.8em; }
 
 /* Settings gear, and tiles to choose from */
-.gear { display: grid; place-content: center; width: 40px; min-height: 40px; padding: 0; }
-.gear svg { display: block; width: 22px; height: 22px; fill: currentColor; }
+.gear, .smiley { display: grid; place-content: center; width: 40px; min-height: 40px; padding: 0; }
+.gear svg, .smiley svg { display: block; width: 22px; height: 22px; fill: currentColor; }
 .corner { position: absolute; top: max(.6rem, env(safe-area-inset-top)); right: max(.75rem, env(safe-area-inset-right)); }
+div.corner { display: flex; gap: .5rem; }
 .picker { display: grid; gap: .5rem; border: 0; padding: 0; text-align: left; }
 .picker legend { padding: 0 0 .4rem; font-weight: 700; }
 .picker div { display: grid; grid-template-columns: repeat(12, 1fr); gap: .5rem; }
@@ -388,6 +389,7 @@ button:disabled { cursor: default; }
 .watching h3 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-right: .3rem; color: var(--text); font-size: 1.125rem; }
 .watching .tools .btn { flex: none; }
 .watching .hint { padding: .5rem 0 .25rem; }
+.watching > i { position: absolute; left: 3rem; top: .8rem; } /* where our own emojis come from, clear of the cards */
 .tools { display: flex; align-items: center; justify-content: center; gap: .4rem; margin-bottom: .6rem; color: var(--text-dim); }
 .tools .btn.small { padding-inline: .6em; }
 .mine { margin-right: .3rem; white-space: nowrap; }
@@ -447,6 +449,35 @@ button:disabled { cursor: default; }
 .ribbon.turn { padding-top: calc(.8rem + env(safe-area-inset-top)); } /* it hangs from the top of the screen */
 .bit { position: absolute; left: 0; top: 0; width: var(--size); height: var(--size); margin: calc(var(--size) / -2); will-change: transform; }
 .bit svg { display: block; width: 100%; height: 100%; fill: currentColor; }
+
+/* Emojis: what the smiley opens, and the bubbles by people's names (bubbles.js) */
+.chat { position: relative; }
+.emojis {
+  position: absolute; z-index: 15; top: calc(100% + .5rem); right: calc(-40px - .5rem); /* in line with the gear */
+  display: grid; grid-template-columns: repeat(4, 48px); padding: .35rem;
+  background: var(--tray); border: 1.5px solid var(--line); border-radius: 14px; box-shadow: 0 8px 20px #0003;
+}
+.emojis button { height: 48px; padding: 0; border: 0; border-radius: 10px; background: none; user-select: none; -webkit-user-select: none; }
+.emojis button:hover { background: var(--paper); }
+.emojis button, .bubble b { font: 400 1.75rem/1 'Apple Color Emoji', 'Segoe UI Emoji', 'Noto Color Emoji', sans-serif; }
+#bubbles { position: fixed; inset: 0; z-index: 12; overflow: hidden; pointer-events: none; }
+.bubble {
+  position: absolute; display: grid; place-content: center; width: 54px; height: 50px;
+  background: var(--paper); border: 1.5px solid var(--line); border-radius: 18px; box-shadow: 0 5px 14px #0003;
+  animation: say 4s both; /* as long as TIME in bubbles.js */
+}
+.bubble b { font-size: 2rem; }
+.bubble::after { content: ''; position: absolute; width: 12px; height: 12px; background: var(--paper); border: solid var(--line); border-width: 1.5px 0 0 1.5px; }
+.bubble.under { translate: -50% 10px; transform-origin: 50% 0; }
+.under::after { left: calc(50% - 6px); top: -7px; rotate: 45deg; }
+.bubble.over { translate: -50% calc(-100% - 10px); transform-origin: 50% 100%; }
+.over::after { left: calc(50% - 6px); bottom: -7px; rotate: 225deg; }
+.bubble.beside { translate: 12px -50%; transform-origin: 0 50%; width: 48px; height: 42px; } /* as tall as a row of names */
+.beside b { font-size: 1.7rem; }
+.beside::after { left: -7px; top: calc(50% - 6px); rotate: -45deg; }
+.ringing b { animation: ring .13s ease-in-out .25s 12 alternate; }
+@keyframes say { from { scale: 0; } 5% { scale: 1.2; } 8%, 95% { scale: 1; opacity: 1; } to { scale: .6; opacity: 0; } }
+@keyframes ring { from { rotate: -15deg; } to { rotate: 15deg; } }
 
 /* Results and score pad */
 .results { position: relative; max-width: 44rem; margin: 0 auto; padding: 3.75rem 1rem 2rem; display: grid; gap: 1.75rem; }
@@ -518,6 +549,12 @@ dialog::backdrop { background: color-mix(in srgb, var(--text) 55%, transparent);
   .my-turn .status .now { padding-inline: .6em; }
   .clock i { width: 3.2rem; }
   .middle { padding-block: .25rem; }
+}
+/* The narrowest phones: keep the round and its wild card to a line each */
+@media (max-width: 22rem) {
+  .bar { gap: .4rem; }
+  .bar .btn { padding-inline: .5em; }
+  .bar h1 span { font-size: .875rem; white-space: nowrap; }
 }
 /* No room for everyone's laid-down cards: tap a player to see theirs. */
 @media (max-width: 47.99rem) and (max-height: 50rem) {

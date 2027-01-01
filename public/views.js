@@ -4,6 +4,7 @@ import { cardClass, cardFace, cardHtml, cardName, chip, icon, suitIcon, suitName
 import {
   FIRST_ROUND, LAST_ROUND, MAX_PLAYERS, TIMER, bestDiscard, isBook, isMeld, isRun, isWild, rankPlural,
 } from './rules.js';
+import { EMOJIS } from './emojis.js';
 import { Hand } from './hand.js';
 import { sample } from './season.js';
 import { canBuzz, canDing, DECKS, settings, THEMES } from './settings.js';
@@ -17,6 +18,14 @@ const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
 const gear = (place = '') =>
   `<button class="btn small gear ${place}" data-do="sheet" data-sheet="settings" aria-label="Settings">${icon('gear')}</button>`;
+
+/** The smiley by the gear, and the emojis to choose from while that's `open`. */
+const chat = (open) => (settings.emojis ? `
+  <div class="chat">
+    <button class="btn small smiley" data-do="emojis" aria-label="Send an emoji" aria-expanded="${!!open}">${icon('emoji')}</button>
+    ${open ? `<div class="emojis" role="group" aria-label="Emojis to send">${Object.entries(EMOJIS).map(([emoji, says]) =>
+      `<button data-do="emoji" data-value="${emoji}" aria-label="${says}">${emoji}</button>`).join('')}</div>` : ''}
+  </div>` : '');
 
 /** Tiles to choose one from, each with a picture of what you'd get. */
 const picker = (label, setting, choices, picture) => `
@@ -152,13 +161,13 @@ export function listNames(names) {
 }
 
 /** `limit` is the turn limit the host has just picked, if the room doesn't have it yet. */
-export function lobbyView(view, limit = view.options.timer) {
+export function lobbyView(view, limit = view.options.timer, choosing = false) {
   const host = view.host === view.you;
   const hostName = view.players.find((p) => p.id === view.host)?.name;
   const enough = view.players.length >= 2;
   return `
   <main class="home lobby">
-    ${gear('corner')}
+    <div class="corner">${chat(choosing)}${gear()}</div>
     ${codeCards(view.code)}
     <p class="lede">Share this code, or send the link.</p>
     <button class="btn" data-do="share">Share invite link</button>
@@ -166,7 +175,7 @@ export function lobbyView(view, limit = view.options.timer) {
       <h2>At the table <small>${view.players.length} of ${MAX_PLAYERS}</small></h2>
       <ul class="seats">${view.players.map((p) => `
         <li class="${p.connected ? '' : 'away'}">
-          <span>${esc(p.name)}${p.id === view.you ? ' <small>you</small>' : ''}${p.id === view.host ? ' <small>host</small>' : ''}${p.bot ? ' <small>computer</small>' : ''}${p.connected ? '' : ' <small>away</small>'}</span>
+          <span data-who="${p.id}">${esc(p.name)}${p.id === view.you ? ' <small>you</small>' : ''}${p.id === view.host ? ' <small>host</small>' : ''}${p.bot ? ' <small>computer</small>' : ''}${p.connected ? '' : ' <small>away</small>'}</span>
           ${host && p.id !== view.you ? `<button class="link" data-do="act" data-type="remove" data-id="${p.id}" aria-label="Remove ${esc(p.name)}">Remove</button>` : ''}
         </li>`).join('')}
       </ul>
@@ -220,7 +229,7 @@ export function tableView(view, hand, ui) {
   const myTurn = view.turn === view.you;
   return `
   <div class="table ${myTurn ? 'my-turn' : ''} ${view.round >= 7 ? 'crowded' : ''}">
-    ${topBar(view)}
+    ${topBar(view, ui.emojis)}
     ${playersStrip(view)}
     <section class="middle" aria-label="Table">
       <div class="piles">
@@ -235,15 +244,16 @@ export function tableView(view, hand, ui) {
       </div>
       ${laidOut(view)}
     </section>
-    ${me.back ? waitingView : me.laid ? doneView(view, me) : handView(view, hand, ui)}
+    ${me.back ? waitingView(me) : me.laid ? doneView(view, me) : handView(view, hand, ui)}
   </div>`;
 }
 
-function topBar(view) {
+function topBar(view, choosing) {
   return `
   <header class="bar">
     <h1><span>${roundTitle(view.round)}${view.outBy ? ' · Last turns' : ''}</span> ${rankPlural(view.round)} are wild</h1>
     <button class="btn small" data-do="sheet" data-sheet="scores">Scores</button>
+    ${chat(choosing)}
     ${gear()}
   </header>`;
 }
@@ -257,7 +267,7 @@ function playersStrip(view) {
   return `<ol class="players">${others.map((p) => {
     const out = p.id === view.outBy;
     const note = out ? 'Out!' : !p.connected ? 'Away' : p.back ? 'Next round' : p.laid ? `+${p.laid.points}` : plural(p.cards, 'card');
-    return `<li><button class="player ${out ? 'out' : ''} ${p.id === view.turn ? 'turn' : ''} ${p.connected ? '' : 'away'}" data-do="sheet" data-sheet="player" data-id="${p.id}"
+    return `<li><button class="player ${out ? 'out' : ''} ${p.id === view.turn ? 'turn' : ''} ${p.connected ? '' : 'away'}" data-do="sheet" data-sheet="player" data-id="${p.id}" data-who="${p.id}"
         ${p.id === view.turn ? 'aria-current="true"' : ''}>
       <b>${esc(p.name)}</b>
       <span>${note}</span>
@@ -350,7 +360,7 @@ function handView(view, hand, ui) {
   return `
   <section class="hand" aria-label="Your hand">
     <div class="tools">
-      <span class="mine">You: <b>${me.total}</b></span>
+      <span class="mine" data-who="${me.id}">You: <b>${me.total}</b></span>
       <button class="btn small" data-do="sort" data-by="rank">By number</button>
       <button class="btn small" data-do="sort" data-by="suit">By suit</button>
       ${view.options.helper ? '<button class="btn small" data-do="arrange">Best sets</button>' : ''}
@@ -368,7 +378,8 @@ function handView(view, hand, ui) {
   </section>`;
 }
 
-const waitingView = '<section class="hand done"><p>Welcome back! You’ll get cards when the next round is dealt.</p></section>';
+const waitingView = (me) => `
+  <section class="hand done"><p data-who="${me.id}">Welcome back! You’ll get cards when the next round is dealt.</p></section>`;
 
 /** After your last turn: watch whoever is playing, or just wait. */
 function doneView(view, me) {
@@ -381,7 +392,7 @@ function doneView(view, me) {
   if (!watch || !settings.watch) {
     return `
     <section class="hand done">
-      <p>${result}</p>
+      <p data-who="${me.id}">${result}</p>
       ${watch ? `<button class="btn" data-do="watch">Watch ${name}’s turn</button>` : ''}
     </section>`;
   }
@@ -399,6 +410,7 @@ function doneView(view, me) {
       <div class="loose">${row(loose)}</div>
     </div>
     <p class="hint">${result}</p>
+    <i data-who="${me.id}"></i>
   </section>`;
 }
 
@@ -460,7 +472,7 @@ function actionBar(view, hand, ui) {
 
 /* ---------- Results and scores ---------- */
 
-export function resultsView(view) {
+export function resultsView(view, choosing) {
   const over = view.phase === 'gameOver';
   const host = view.host === view.you;
   const hostName = esc(view.players.find((p) => p.id === view.host)?.name ?? 'the host');
@@ -485,14 +497,14 @@ export function resultsView(view) {
     : { type: 'nextRound', label: `Deal round ${view.round - FIRST_ROUND + 2}`, wait: `Waiting for ${hostName} to deal.` };
   return `
   <main class="results ${over ? 'over' : ''} ${stopped ? 'stopped' : ''}">
-    ${gear('corner')}
+    <div class="corner">${chat(choosing)}${gear()}</div>
     <header>
       ${over && !stopped ? `<div class="crown" aria-hidden="true">${suitIcon('X')}</div>` : ''}
       <h1>${title}</h1><p class="lede">${sub}</p>
       ${host ? `<button class="btn ${stopped ? '' : 'primary'}" data-do="act" data-type="${next.type}">${next.label}</button>` : `<p class="wait">${next.wait}</p>`}
     </header>
     ${laid.length ? `<section class="reveal">${laid.map((p) => `
-      <div><h3>${name(p.id)} ${p.id === view.outBy ? wentOut : `<small>+${p.laid.points}</small>`}</h3>${setsRow(p.laid, view.round)}</div>`).join('')}
+      <div><h3><span data-who="${p.id}">${name(p.id)} ${p.id === view.outBy ? wentOut : `<small>+${p.laid.points}</small>`}</span></h3>${setsRow(p.laid, view.round)}</div>`).join('')}
     </section>` : ''}
     <section class="pad-wrap">${scorePad(view)}</section>
   </main>`;
@@ -543,6 +555,7 @@ function settingsSheet(open, view) {
     ${settingSwitch('animations', 'Animations', 'Cards shuffle, deal and move around the table, and the seasons drift by.')}
     ${canBuzz ? settingSwitch('buzz', 'Buzz', 'Your phone buzzes when it’s your turn.') : ''}
     ${canDing ? settingSwitch('ding', 'Ding', 'A soft sound when it’s your turn, unless you’re on silent.') : ''}
+    ${settingSwitch('emojis', 'Emojis', 'Send them to everyone at the table, and see theirs.')}
     <p class="saved">Saved on this device.</p>
     ${view ? `<h3>Room ${view.code}</h3>
     <div class="stack">

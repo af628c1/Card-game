@@ -2,6 +2,7 @@
 // Object, which holds that room's game and everyone's live connections.
 
 import { DurableObject } from 'cloudflare:workers';
+import { EMOJIS } from '../public/emojis.js';
 import { chooseMove } from './bot.js';
 import {
   act, botToPlay, createGame, GameError, join, present, rejoin, seatOf, setClock, setLayout, summaryFor, timeUp, viewFor,
@@ -14,6 +15,7 @@ const BOT_PAUSE = 1100; // ms before each bot draw or discard, so people can fol
 const MAX_LISTED = 12; // games one browser can ask about at once
 const PING_LIMIT = 100_000; // ms without a ping before a player shows as away
 const TIMER_PING_LIMIT = 45_000; // the same, for whether anyone is there for a turn timer to run
+const EMOJI_GAP = 500; // ms between one player's emojis. Any that come faster are dropped.
 
 function random() {
   return crypto.getRandomValues(new Uint32Array(1))[0] / 2 ** 32;
@@ -92,6 +94,7 @@ async function spareCopy(request) {
 export class Room extends DurableObject {
   constructor(ctx, env) {
     super(ctx, env);
+    this.emojiAt = new Map(); // when each player last sent an emoji
     ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair('ping', 'pong'));
     ctx.blockConcurrencyWhile(async () => {
       this.game = (await ctx.storage.get('game')) ?? null;
@@ -246,11 +249,19 @@ export class Room extends DurableObject {
         // Back at a page that never lost its connection.
         ws.serializeAttachment({ playerId, since: Date.now() });
         await this.cameOrWent();
-      }
+      } else if (message?.type === 'emoji') this.passOn(playerId, message.emoji);
     } catch (error) {
       if (!(error instanceof GameError)) throw error;
       send(ws, { type: 'error', message: error.message });
     }
+  }
+
+  /** Show everyone an emoji from one of the players. It isn't kept. */
+  passOn(playerId, emoji) {
+    const now = Date.now();
+    if (!Object.keys(EMOJIS).includes(emoji) || now - (this.emojiAt.get(playerId) ?? 0) < EMOJI_GAP) return;
+    this.emojiAt.set(playerId, now);
+    for (const { ws } of this.sockets()) send(ws, { type: 'emoji', who: playerId, emoji });
   }
 
   /** Someone who is still playing rearranged their hand: show the players who are done and watching. */

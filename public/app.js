@@ -1,6 +1,7 @@
 // Browser side: the connection to the room, what the player taps or drags, and redrawing.
 
 import { clearRibbon, nudge, ribbon, toast } from './announce.js';
+import { bubble, clearBubbles, placeBubbles } from './bubbles.js';
 import { Hand } from './hand.js';
 import { forgetRoom, knownRooms, myToken, rememberRoom } from './identity.js';
 import {
@@ -23,6 +24,7 @@ const ui = {
   hand: new Hand(),
   selected: new Set(),
   sheet: null,
+  emojis: false, // choosing one to send
   error: '',
   notice: '',
   busy: false,
@@ -132,6 +134,7 @@ function send(action) {
 
 function receive(message) {
   net.retry = 0;
+  if (message.type === 'emoji') return hear(message); // Nothing in the game has changed.
   ui.busy = false;
   switch (message.type) {
     case 'state':
@@ -176,6 +179,11 @@ function receive(message) {
   render();
 }
 
+function hear({ who, emoji }) {
+  const player = ui.view?.players.find((p) => p.id === who);
+  if (player && settings.emojis) bubble({ id: who, name: who === ui.view.you ? 'You' : player.name, emoji });
+}
+
 function enterRoom(view) {
   const before = ui.view;
   ui.screen = 'room';
@@ -211,9 +219,10 @@ function goHome(error = '', notice = '') {
   disconnect();
   ui.screen = 'home';
   finishMotion();
+  clearBubbles();
   Object.assign(ui, {
     view: null, seen: null, told: null, called: null, warned: null, late: false, limit: null, ending: false,
-    sheet: null, error, notice, leaving: false, busy: false,
+    sheet: null, emojis: false, error, notice, leaving: false, busy: false,
   });
   ui.selected.clear();
   document.title = 'Wild Court';
@@ -456,9 +465,9 @@ function render() {
   } else if (ui.screen === 'connecting') html = '<main class="home"><p class="lede">Finding the room…</p><p class="links"><button class="link" data-do="home">Main menu</button></p></main>';
   else if (ui.screen === 'invite') html = inviteView({ code: ui.code, name, error: ui.error, players: ui.players, pickTheme });
   else if (ui.screen === 'started') html = startedView({ code: ui.code, seats: ui.seats });
-  else if (ui.view.phase === 'lobby') html = lobbyView(ui.view, ui.limit?.seconds);
+  else if (ui.view.phase === 'lobby') html = lobbyView(ui.view, ui.limit?.seconds, ui.emojis);
   else if (ui.view.phase === 'playing') html = tableView(ui.view, ui.hand, ui);
-  else html = resultsView(ui.view);
+  else html = resultsView(ui.view, ui.emojis);
   if (ui.screen !== 'home' && !online()) html += '<div class="offline" role="status">Reconnecting…</div>';
 
   const strip = app.querySelector('.players')?.scrollLeft;
@@ -485,6 +494,7 @@ function render() {
     finishMotion();
     clearRibbon();
   }
+  placeBubbles();
 }
 
 function renderSheet() {
@@ -509,6 +519,25 @@ dialog.addEventListener('close', () => {
 });
 dialog.addEventListener('click', (e) => {
   if (e.target === dialog) dialog.close(); // tapped outside the sheet
+});
+
+/* ---------- Emojis ---------- */
+
+let tappedEmoji = -Infinity; // when one was last tapped
+
+function putEmojisAway() {
+  ui.emojis = false;
+  const button = app.querySelector('[data-do="emojis"]');
+  if (button?.parentElement.contains(document.activeElement)) button.focus({ preventScroll: true });
+  button?.setAttribute('aria-expanded', 'false');
+  app.querySelector('.emojis')?.remove();
+}
+// A tap anywhere else puts them away and still does its own job, so the page mustn't be redrawn under it.
+document.addEventListener('pointerdown', ({ target }) => {
+  if (ui.emojis && !target.closest?.('.chat')) putEmojisAway();
+}, true);
+document.addEventListener('keydown', ({ key }) => {
+  if (ui.emojis && key === 'Escape') putEmojisAway();
 });
 
 /* ---------- Taps and forms ---------- */
@@ -542,6 +571,12 @@ const handlers = {
   close: () => (ui.sheet = null),
   setting: ({ name, value }) => changeSetting(name, value),
   watch: () => changeSetting('watch', !settings.watch),
+  emojis: () => (ui.emojis = !ui.emojis),
+  emoji({ value }) {
+    putEmojisAway();
+    if (online()) net.ws.send(JSON.stringify({ type: 'emoji', emoji: value }));
+    else toast('Reconnecting. Try again in a moment.');
+  },
   confirm: ({ type }) => (ui.sheet.confirm = type),
   share,
   home: () => goHome(),
@@ -605,7 +640,10 @@ document.addEventListener('touchend', (event) => {
 });
 
 document.addEventListener('click', (event) => {
-  if (ui.ending) return;
+  const chatting = event.target.closest('.chat');
+  if (ui.ending && !chatting) return;
+  // Tapping an emoji over and over mustn't play whatever was underneath.
+  if (!chatting && event.timeStamp - tappedEmoji < 400) return (tappedEmoji = event.timeStamp);
   const card = event.target.closest('[data-card]');
   if (card) {
     if (!drag.suppressClick) pick(card.dataset.card);
@@ -613,6 +651,7 @@ document.addEventListener('click', (event) => {
   }
   const button = event.target.closest('[data-do]');
   if (!button || button.disabled) return;
+  if (button.dataset.do === 'emoji') tappedEmoji = event.timeStamp;
   handlers[button.dataset.do]?.(button.dataset);
   if (ui.screen === 'room') saveHand();
   render();
@@ -623,9 +662,9 @@ document.addEventListener('change', ({ target }) => {
   if (change === 'helper') send({ type: 'setHelper', on: target.checked });
   if (change === 'timerOn') setTimer(target.checked ? settings.timer : 0);
   if (change === 'timer') setTimer(Number(target.value));
-  if (['animations', 'buzz', 'ding'].includes(change)) changeSetting(change, target.checked);
+  if (['animations', 'buzz', 'ding', 'emojis'].includes(change)) changeSetting(change, target.checked);
   if (change === 'buzz' || change === 'ding') nudge('turn'); // a sample, if it's on now
-  if (change === 'timerOn' || change === 'timer') {
+  if (['timerOn', 'timer', 'emojis'].includes(change)) {
     release();
     render();
   }
